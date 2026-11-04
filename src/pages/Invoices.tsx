@@ -141,12 +141,15 @@ const sortInvoicesDesc = (invoices: SavedInvoice[]): SavedInvoice[] => {
 };
 
 export function Invoices() {
-  const getEmailLink = (subject: string, body: string) => {
+  const getEmailLink = (subject: string, body: string, to?: string) => {
+    const encodedTo = encodeURIComponent((to || '').trim());
+    const encodedSubject = encodeURIComponent(subject);
+    const encodedBody = encodeURIComponent(body);
     const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
     if (isMobile) {
-      return `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      return `mailto:${encodedTo}?subject=${encodedSubject}&body=${encodedBody}`;
     }
-    return `https://mail.google.com/mail/?view=cm&fs=1&tf=1&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    return `https://mail.google.com/mail/?view=cm&fs=1&tf=1&to=${encodedTo}&su=${encodedSubject}&body=${encodedBody}`;
   };
 
   const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
@@ -632,10 +635,10 @@ export function Invoices() {
       const text = `Hi, you can securely view and download your invoice here: ${hostedLink}`;
       window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
     } else {
-      const senderBrand = invoice.brandNamePart1
-        ? `${invoice.brandNamePart1}${invoice.brandNamePart2 ? ' ' + invoice.brandNamePart2 : ''}`
-        : brandName;
-      window.open(getEmailLink(`Invoice from ${senderBrand}`, `Hi, you can securely view and download your invoice here: ${hostedLink}`), '_blank');
+      const subject = `Invoice #${invoice.invoiceNo} from ${brandName}`;
+      const greeting = invoice.billedToName ? `Hi ${invoice.billedToName},` : 'Hi,';
+      const body = `${greeting}\n\nPlease find your invoice (#${invoice.invoiceNo}) from ${brandName}.\n\nYou can securely view and download your invoice here:\n${hostedLink}\n\nThank you for your business!\n${brandName}`;
+      window.open(getEmailLink(subject, body, invoice.billedToEmail), '_blank');
     }
   };
 
