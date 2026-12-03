@@ -1,4 +1,4 @@
-import { collection, addDoc, query, onSnapshot, orderBy, serverTimestamp, deleteDoc, doc, updateDoc } from 'firebase/firestore';
+import { collection, addDoc, query, onSnapshot, orderBy, serverTimestamp, deleteDoc, doc, updateDoc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../components/AuthProvider';
@@ -66,7 +66,25 @@ export const useAgreements = () => {
   const removeAgreement = async (id: string) => {
     if (!user || !dbUid) throw new Error('User not authenticated');
     
+    const target = agreements.find((a) => a.id === id);
+    let shortShareId = target?.shortShareId as string | undefined;
+
+    if (!shortShareId) {
+      try {
+        const snap = await getDoc(doc(db, `users/${dbUid}/agreements/${id}`));
+        if (snap.exists()) {
+          shortShareId = snap.data()?.shortShareId;
+        }
+      } catch {}
+    }
+
     await deleteDoc(doc(db, `users/${dbUid}/agreements/${id}`));
+
+    if (shortShareId) {
+      await deleteDoc(doc(db, `shared_links/${shortShareId}`)).catch((err) => {
+        console.error('Error deleting shared agreement link from Firestore:', err);
+      });
+    }
   };
 
   return { agreements, loading, addAgreement, updateAgreement, removeAgreement };

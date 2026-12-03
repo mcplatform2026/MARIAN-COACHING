@@ -41,6 +41,7 @@ import { db, auth } from "../lib/firebase";
 import { useAuth } from "../components/AuthProvider";
 import { formatDateToMMDDYYYY } from "../utils/dateFormat";
 import { AmericanDateInput } from "../components/AmericanDateInput";
+import { processUploadedImage } from "../utils/imageCompress";
 
 interface InvoiceItem {
   id: string;
@@ -969,6 +970,7 @@ export function Invoices() {
     e.stopPropagation();
     
     try {
+      const targetInvoice = savedInvoices.find(inv => inv.id === invoiceId);
       addDeletedInvoiceId(invoiceId);
       const updated = savedInvoices.filter(inv => inv.id !== invoiceId);
       setSavedInvoices(updated);
@@ -984,6 +986,11 @@ export function Invoices() {
         });
         if (user?.uid && user.uid !== effectiveUid) {
           await deleteDoc(doc(db, `users/${user.uid}/invoices/${invoiceId}`)).catch(() => {});
+        }
+        if (targetInvoice?.shortShareId) {
+          await deleteDoc(doc(db, `shared_links/${targetInvoice.shortShareId}`)).catch((err) => {
+            console.error("Error deleting shared invoice link from Firestore:", err);
+          });
         }
       }
     } catch (err) {
@@ -1124,29 +1131,35 @@ export function Invoices() {
   }, []);
 
   // Image upload handlers
-  const handleLogoUpload = (file: File) => {
+  const handleLogoUpload = async (file: File) => {
     if (file && file.type.startsWith("image/")) {
-      if (file.size > 250 * 1024) { alert("Logo is too large. Please upload an image smaller than 250KB to ensure smooth saving."); return; }
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        if (e.target?.result) {
-          setLogoImage(e.target.result as string);
-        }
-      };
-      reader.readAsDataURL(file);
+      try {
+        const compressed = await processUploadedImage(file, {
+          maxBytes: 150 * 1024,
+          maxWidth: 700,
+          maxHeight: 350,
+          label: "Logo",
+        });
+        setLogoImage(compressed);
+      } catch (err: any) {
+        alert(err?.message || "Logo is too large. Maximum allowed size is 150KB.");
+      }
     }
   };
 
-  const handleSignatureUpload = (file: File) => {
+  const handleSignatureUpload = async (file: File) => {
     if (file && file.type.startsWith("image/")) {
-      if (file.size > 250 * 1024) { alert("Signature is too large. Please upload an image smaller than 250KB."); return; }
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        if (e.target?.result) {
-          setSignatureImage(e.target.result as string);
-        }
-      };
-      reader.readAsDataURL(file);
+      try {
+        const compressed = await processUploadedImage(file, {
+          maxBytes: 100 * 1024,
+          maxWidth: 600,
+          maxHeight: 240,
+          label: "Signature",
+        });
+        setSignatureImage(compressed);
+      } catch (err: any) {
+        alert(err?.message || "Signature is too large. Maximum allowed size is 100KB.");
+      }
     }
   };
 

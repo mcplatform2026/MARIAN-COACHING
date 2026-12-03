@@ -62,6 +62,7 @@ const FontSize = Extension.create({
 import { SignatureCanvasBlock } from './SignatureCanvasBlock';
 import { formatDateToMMDDYYYY, getCurrentDateMMDDYYYY } from '../utils/dateFormat';
 import { AmericanDateInput } from './AmericanDateInput';
+import { processUploadedImage } from '../utils/imageCompress';
 import { 
   Palette, Building2, UserCircle, PenTool as PenToolIcon, Lock, Unlock, Type, FileText, Check, Upload, 
   Bold, Italic, Strikethrough, Heading1, Heading2, List, Pilcrow,
@@ -242,11 +243,18 @@ export function AgreementStudio({ onCancel, onCreate, brandColor, templates, ini
 
 
 
-  const handleLogoFile = (file: File) => {
-    if (file.size > 250 * 1024) { alert("Logo is too large. Please upload an image smaller than 250KB to ensure smooth saving."); return; }
-    const reader = new FileReader();
-    reader.onload = (e) => setLogoImage(e.target?.result as string);
-    reader.readAsDataURL(file);
+  const handleLogoFile = async (file: File) => {
+    try {
+      const compressed = await processUploadedImage(file, {
+        maxBytes: 150 * 1024,
+        maxWidth: 700,
+        maxHeight: 350,
+        label: "Logo",
+      });
+      setLogoImage(compressed);
+    } catch (err: any) {
+      alert(err?.message || "Logo is too large. Maximum allowed size is 150KB.");
+    }
   };
 
   const handleSubmit = (e: React.FormEvent, isDraft: boolean) => {

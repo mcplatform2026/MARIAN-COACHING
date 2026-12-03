@@ -1,5 +1,6 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Upload, Type, PenTool, X, Lock } from 'lucide-react';
+import { processUploadedImage } from '../utils/imageCompress';
 
 interface SignatureCanvasBlockProps {
   initialSignature?: string | null;
@@ -165,17 +166,24 @@ export function SignatureCanvasBlock({ onSignatureReady, label = "Signature", in
   };
 
   // Upload image
-  const handleUploadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      if (e.target.files[0].size > 500 * 1024) { alert("Signature is too large. Please upload an image smaller than 500KB."); return; }
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const dataUrl = event.target?.result as string;
+  const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      try {
+        const dataUrl = await processUploadedImage(file, {
+          maxBytes: 100 * 1024,
+          maxWidth: 600,
+          maxHeight: 240,
+          label: "Signature",
+        });
         setUploadedImage(dataUrl);
         setFinalSignature(dataUrl);
         onSignatureReady(dataUrl);
-      };
-      reader.readAsDataURL(e.target.files[0]);
+      } catch (err: any) {
+        alert(err?.message || "Signature is too large. Maximum allowed size is 100KB.");
+      } finally {
+        e.target.value = '';
+      }
     }
   };
 
