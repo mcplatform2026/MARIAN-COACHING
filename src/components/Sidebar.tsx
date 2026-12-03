@@ -311,7 +311,13 @@ export function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose: () => v
           <li>
             <NavLink
               to="/invoices"
-              onClick={onClose}
+              onClick={() => {
+                try {
+                  localStorage.removeItem('viewInvoiceId');
+                } catch {}
+                window.dispatchEvent(new Event('newInvoiceNavClick'));
+                onClose();
+              }}
               className={({ isActive }) =>
                 `flex items-center gap-3 px-4 py-2 text-xs font-headline font-bold transition-transform hover:translate-x-1 ${
                   isActive

@@ -41,6 +41,9 @@ export function Dashboard() {
   const navigate = useNavigate();
 
   const [dashboardBottomTab, setDashboardBottomTab] = useState<'transactions' | 'unpaidInvoices'>('transactions');
+  const [transactionsPage, setTransactionsPage] = useState(1);
+  const [unpaidPage, setUnpaidPage] = useState(1);
+  const dashboardItemsPerPage = 10;
   const [unpaidInvoices, setUnpaidInvoices] = useState<any[]>([]);
   const [isMigrationModalOpen, setIsMigrationModalOpen] = useState(false);
 
@@ -280,6 +283,36 @@ export function Dashboard() {
       return parsed.year === selectedYear && parsed.month === selectedMonth;
     }
   });
+
+  React.useEffect(() => {
+    setTransactionsPage(1);
+  }, [viewMode, selectedMonth, selectedYear]);
+
+  const totalTransactionsPages = Math.max(1, Math.ceil(filteredTransactions.length / dashboardItemsPerPage));
+  const safeTransactionsPage = Math.min(transactionsPage, totalTransactionsPages);
+  const paginatedTransactions = filteredTransactions.slice(
+    (safeTransactionsPage - 1) * dashboardItemsPerPage,
+    safeTransactionsPage * dashboardItemsPerPage
+  );
+
+  const totalUnpaidPages = Math.max(1, Math.ceil(unpaidInvoices.length / dashboardItemsPerPage));
+  const safeUnpaidPage = Math.min(unpaidPage, totalUnpaidPages);
+  const paginatedUnpaidInvoices = unpaidInvoices.slice(
+    (safeUnpaidPage - 1) * dashboardItemsPerPage,
+    safeUnpaidPage * dashboardItemsPerPage
+  );
+
+  const getDashboardVisiblePages = (current: number, total: number): (number | 'ellipsis')[] => {
+    if (total <= 7) return Array.from({ length: total }, (_, idx) => idx + 1);
+    const pages: (number | 'ellipsis')[] = [1];
+    if (current > 3) pages.push('ellipsis');
+    const start = Math.max(2, current - 1);
+    const end = Math.min(total - 1, current + 1);
+    for (let p = start; p <= end; p++) pages.push(p);
+    if (current < total - 2) pages.push('ellipsis');
+    pages.push(total);
+    return pages;
+  };
 
   const previousFilteredTransactions = transactions.filter(t => {
     if (!t.date) return false;
@@ -729,8 +762,8 @@ export function Dashboard() {
                    <tbody>
                      {loading && <tr><td colSpan={5} className="p-4 text-center font-bold">Loading...</td></tr>}
                      {!loading && filteredTransactions.length === 0 && <tr><td colSpan={5} className="p-4 text-center font-bold">No transactions found.</td></tr>}
-                     {!loading && filteredTransactions.map((t, idx) => (
-                       <tr key={idx} className="border-b-2 border-outline-variant hover:bg-surface-container-low transition-colors">
+                     {!loading && paginatedTransactions.map((t, idx) => (
+                       <tr key={t.id || idx} className="border-b-2 border-outline-variant hover:bg-surface-container-low transition-colors">
                          <td className="p-4 font-medium text-sm border-r-2 border-outline-variant">{formatDateToMMDDYYYY(t.date)}</td>
                          <td className="p-4 border-r-2 border-outline-variant">
                            <span className={`inline-block px-2 py-1 text-xs font-bold uppercase border-2 border-black ${t.type === 'Income' ? 'bg-blue-600 text-white' : 'bg-red-500 text-white'}`}>{t.type}</span>
@@ -761,6 +794,42 @@ export function Dashboard() {
                      ))}
                    </tbody>
                  </table>
+                 {totalTransactionsPages > 1 && (
+                   <div className="p-3 md:p-4 border-t-2 border-black flex flex-col sm:flex-row items-center justify-between gap-4 bg-surface-container-highest">
+                     <span className="font-body font-bold text-xs md:text-sm uppercase tracking-tight">
+                       Showing {filteredTransactions.length === 0 ? 0 : (safeTransactionsPage - 1) * dashboardItemsPerPage + 1} to {Math.min(filteredTransactions.length, safeTransactionsPage * dashboardItemsPerPage)} of {filteredTransactions.length} Entries
+                     </span>
+                     <div className="flex flex-wrap gap-1 md:gap-2 justify-center">
+                       <button
+                         disabled={safeTransactionsPage === 1}
+                         onClick={() => setTransactionsPage(p => Math.max(1, p - 1))}
+                         className="px-2 py-1 border border-black bg-surface-container-lowest font-bold text-xs hover:bg-surface-container-high disabled:opacity-50 transition-colors uppercase"
+                       >
+                         PREV
+                       </button>
+                       {getDashboardVisiblePages(safeTransactionsPage, totalTransactionsPages).map((item, idx) =>
+                         item === 'ellipsis' ? (
+                           <span key={`te-${idx}`} className="px-2 py-1 font-bold text-xs text-neutral-500">...</span>
+                         ) : (
+                           <button
+                             key={item}
+                             onClick={() => setTransactionsPage(item)}
+                             className={`px-2.5 py-1 border border-black font-bold text-xs transition-colors ${safeTransactionsPage === item ? 'bg-neutral-200 text-black font-extrabold' : 'bg-surface-container-lowest hover:bg-surface-container-high'}`}
+                           >
+                             {item}
+                           </button>
+                         )
+                       )}
+                       <button
+                         disabled={safeTransactionsPage === totalTransactionsPages}
+                         onClick={() => setTransactionsPage(p => Math.min(totalTransactionsPages, p + 1))}
+                         className="px-2 py-1 border border-black bg-surface-container-lowest font-bold text-xs hover:bg-surface-container-high disabled:opacity-50 transition-colors uppercase"
+                       >
+                         NEXT
+                       </button>
+                     </div>
+                   </div>
+                 )}
                </div>
              ) : (
                <div className="overflow-x-auto text-black">
@@ -792,7 +861,7 @@ export function Dashboard() {
                          </td>
                        </tr>
                      ) : (
-                       unpaidInvoices.map((inv) => (
+                       paginatedUnpaidInvoices.map((inv) => (
                          <tr key={inv.id} className="border-b-2 border-outline-variant hover:bg-surface-container-low transition-colors">
                            <td className="p-4 border-r-2 border-outline-variant font-mono font-bold">
                              <span className="inline-block px-2 py-0.5 border border-black/30 bg-neutral-100 text-xs uppercase tracking-wide rounded-none font-bold">
@@ -835,6 +904,42 @@ export function Dashboard() {
                      )}
                    </tbody>
                  </table>
+                 {totalUnpaidPages > 1 && (
+                   <div className="p-3 md:p-4 border-t-2 border-black flex flex-col sm:flex-row items-center justify-between gap-4 bg-surface-container-highest">
+                     <span className="font-body font-bold text-xs md:text-sm uppercase tracking-tight">
+                       Showing {unpaidInvoices.length === 0 ? 0 : (safeUnpaidPage - 1) * dashboardItemsPerPage + 1} to {Math.min(unpaidInvoices.length, safeUnpaidPage * dashboardItemsPerPage)} of {unpaidInvoices.length} Entries
+                     </span>
+                     <div className="flex flex-wrap gap-1 md:gap-2 justify-center">
+                       <button
+                         disabled={safeUnpaidPage === 1}
+                         onClick={() => setUnpaidPage(p => Math.max(1, p - 1))}
+                         className="px-2 py-1 border border-black bg-surface-container-lowest font-bold text-xs hover:bg-surface-container-high disabled:opacity-50 transition-colors uppercase"
+                       >
+                         PREV
+                       </button>
+                       {getDashboardVisiblePages(safeUnpaidPage, totalUnpaidPages).map((item, idx) =>
+                         item === 'ellipsis' ? (
+                           <span key={`ue-${idx}`} className="px-2 py-1 font-bold text-xs text-neutral-500">...</span>
+                         ) : (
+                           <button
+                             key={item}
+                             onClick={() => setUnpaidPage(item)}
+                             className={`px-2.5 py-1 border border-black font-bold text-xs transition-colors ${safeUnpaidPage === item ? 'bg-neutral-200 text-black font-extrabold' : 'bg-surface-container-lowest hover:bg-surface-container-high'}`}
+                           >
+                             {item}
+                           </button>
+                         )
+                       )}
+                       <button
+                         disabled={safeUnpaidPage === totalUnpaidPages}
+                         onClick={() => setUnpaidPage(p => Math.min(totalUnpaidPages, p + 1))}
+                         className="px-2 py-1 border border-black bg-surface-container-lowest font-bold text-xs hover:bg-surface-container-high disabled:opacity-50 transition-colors uppercase"
+                       >
+                         NEXT
+                       </button>
+                     </div>
+                   </div>
+                 )}
                </div>
              )}
           </div>

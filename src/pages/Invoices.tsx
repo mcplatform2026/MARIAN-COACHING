@@ -36,7 +36,7 @@ import {
   Type,
   ArrowLeft
 } from "lucide-react";
-import { collection, addDoc, updateDoc, deleteDoc, doc, setDoc, query, orderBy, onSnapshot, serverTimestamp } from "firebase/firestore";
+import { collection, addDoc, updateDoc, deleteDoc, doc, setDoc, getDocs, query, orderBy, onSnapshot, serverTimestamp } from "firebase/firestore";
 import { db, auth } from "../lib/firebase";
 import { useAuth } from "../components/AuthProvider";
 import { formatDateToMMDDYYYY } from "../utils/dateFormat";
@@ -152,8 +152,126 @@ export function Invoices() {
     return `https://mail.google.com/mail/?view=cm&fs=1&tf=1&to=${encodedTo}&su=${encodedSubject}&body=${encodedBody}`;
   };
 
+  const sanitizeInvoiceForFirestore = (inv: SavedInvoice & { updatedAt?: number; _compactCache?: boolean }): Record<string, any> => {
+    const cleanItems = Array.isArray(inv.items)
+      ? inv.items.map((it: any) => ({
+          id: String(it?.id ?? Date.now()),
+          title: String(it?.title ?? ''),
+          subtext: String(it?.subtext ?? ''),
+          price: Number(it?.price) || 0,
+        }))
+      : [];
+
+    const cleaned: Record<string, any> = {
+      id: String(inv.id),
+      invoiceNo: String(inv.invoiceNo ?? ''),
+      invoiceDate: String(inv.invoiceDate ?? ''),
+      billedToName: String(inv.billedToName ?? ''),
+      billedToEmail: String(inv.billedToEmail ?? ''),
+      brandNamePart1: String(inv.brandNamePart1 ?? 'lorem'),
+      brandNamePart2: String(inv.brandNamePart2 ?? 'ipsum.'),
+      invoiceTheme: inv.invoiceTheme || 'alabaster',
+      invoiceTypography: inv.invoiceTypography || 'modern',
+      thankYouMessage: inv.thankYouMessage ?? 'THANK YOU FOR YOUR BUSINESS',
+      items: cleanItems,
+      exactTerms: String(inv.exactTerms ?? ''),
+      paymentDetails: String(inv.paymentDetails ?? ''),
+      signatureName: String(inv.signatureName ?? ''),
+      signatureWritten: String(inv.signatureWritten ?? ''),
+      signatureFontClass: String(inv.signatureFontClass ?? 'font-signature-2'),
+      signatureImage: inv.signatureImage ?? null,
+      signatureImageScale: Number(inv.signatureImageScale ?? 100),
+      phone: String(inv.phone ?? ''),
+      email: String(inv.email ?? ''),
+      website: String(inv.website ?? ''),
+      currencySymbol: String(inv.currencySymbol ?? '$'),
+      subtextStyle: inv.subtextStyle || 'italic',
+      logoImage: inv.logoImage ?? null,
+      logoImageScale: Number(inv.logoImageScale ?? 100),
+      totalAmount: Number(inv.totalAmount) || 0,
+      status: inv.status === 'paid' ? 'paid' : 'unpaid',
+      createdAt: inv.createdAt ?? Date.now(),
+      updatedAt: inv.updatedAt ?? Date.now(),
+    };
+
+    if (inv.shortShareId) {
+      cleaned.shortShareId = String(inv.shortShareId);
+    }
+
+    return cleaned;
+  };
+
+  const getDeletedInvoiceIds = (): Set<string> => {
+    try {
+      const raw = Storage.prototype.getItem.call(localStorage, 'deletedInvoiceIds');
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) return new Set(arr);
+      }
+    } catch {}
+    return new Set();
+  };
+
+  const addDeletedInvoiceId = (id: string) => {
+    try {
+      const set = getDeletedInvoiceIds();
+      set.add(id);
+      Storage.prototype.setItem.call(localStorage, 'deletedInvoiceIds', JSON.stringify(Array.from(set)));
+    } catch {}
+  };
+
+  const removeDeletedInvoiceId = (id: string) => {
+    try {
+      const set = getDeletedInvoiceIds();
+      if (set.delete(id)) {
+        Storage.prototype.setItem.call(localStorage, 'deletedInvoiceIds', JSON.stringify(Array.from(set)));
+      }
+    } catch {}
+  };
+
+  const syncInvoicesToLocalStorage = (list: SavedInvoice[]) => {
+    try {
+      const stripped = list.map((inv: any) => {
+        const { _compactCache, ...rest } = inv;
+        return rest;
+      });
+      Storage.prototype.setItem.call(localStorage, 'pastInvoices', JSON.stringify(stripped));
+    } catch {
+      // Browser localStorage quota exceeded (~5MB) due to many embedded base64 images;
+      // fall back to compact metadata cache in localStorage while keeping full images in Firestore & state.
+      try {
+        const compact = list.map((inv: any) => {
+          const { _compactCache, ...rest } = inv;
+          return {
+            ...rest,
+            logoImage: null,
+            signatureImage: null,
+            _compactCache: true,
+          };
+        });
+        Storage.prototype.setItem.call(localStorage, 'pastInvoices', JSON.stringify(compact));
+      } catch (e) {
+        console.warn('Could not update localStorage invoice cache:', e);
+      }
+    }
+  };
+
+  const readLocalPastInvoices = (): SavedInvoice[] => {
+    try {
+      const stored = Storage.prototype.getItem.call(localStorage, 'pastInvoices');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (err) {
+      console.error("Error reading local pastInvoices:", err);
+    }
+    return [];
+  };
+
   const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
-  const { user } = useAuth();
+  const { user, dbUid } = useAuth();
+  const effectiveUid = dbUid || user?.uid;
   const [brandName, setBrandName] = useState(() => localStorage.getItem('brandName') || 'LOREM IPSUM');
   const location = useLocation();
 
@@ -174,10 +292,13 @@ export function Invoices() {
   const [activeTab, setActiveTab] = useState<"create" | "past">("create");
   const [savedInvoices, setSavedInvoices] = useState<SavedInvoice[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [invoicesPage, setInvoicesPage] = useState(1);
+  const invoicesPerPage = 9;
   const [loadingInvoices, setLoadingInvoices] = useState(false);
   const [currentInvoiceId, setCurrentInvoiceId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     const handleNameChange = () => {
@@ -189,34 +310,119 @@ export function Invoices() {
     };
   }, []);
 
-  // Fetch past invoices from local storage and handle custom changes
+  // Load and sync past invoices from Firestore users/{effectiveUid}/invoices AND localStorage without losing any existing invoices
   useEffect(() => {
-    const loadInvoices = () => {
-      setLoadingInvoices(true);
-      try {
-        const stored = localStorage.getItem('pastInvoices');
-        if (stored) {
-          const parsed = JSON.parse(stored) as SavedInvoice[];
-          setSavedInvoices(sortInvoicesDesc(parsed));
-        } else {
-          setSavedInvoices([]);
-        }
+    let isMounted = true;
+    const deletedIds = getDeletedInvoiceIds();
+    const initialLocal = readLocalPastInvoices().filter(inv => inv?.id && !deletedIds.has(inv.id));
+    if (initialLocal.length > 0) {
+      setSavedInvoices(sortInvoicesDesc(initialLocal));
+    }
+
+    const loadLocalOnly = () => {
+      const currentDeleted = getDeletedInvoiceIds();
+      const localList = readLocalPastInvoices().filter(inv => inv?.id && !currentDeleted.has(inv.id));
+      setSavedInvoices(sortInvoicesDesc(localList));
+    };
+
+    window.addEventListener('pastInvoicesChanged', loadLocalOnly);
+
+    if (!effectiveUid) {
+      setLoadingInvoices(false);
+      return () => {
+        isMounted = false;
+        window.removeEventListener('pastInvoicesChanged', loadLocalOnly);
+      };
+    }
+
+    setLoadingInvoices(true);
+    let legacyUserInvoices: SavedInvoice[] = [];
+    const backfilledIds = new Set<string>();
+
+    const fetchLegacyUid = async () => {
+      if (user?.uid && user.uid !== effectiveUid) {
+        try {
+          const snap = await getDocs(collection(db, `users/${user.uid}/invoices`));
+          legacyUserInvoices = snap.docs.map(d => ({ id: d.id, ...d.data() } as SavedInvoice));
         } catch (err) {
-        console.error("Error fetching past invoices:", err);
-      } finally {
-        setLoadingInvoices(false);
+          console.warn("Could not read legacy user invoices:", err);
+        }
       }
     };
 
-    loadInvoices();
+    let unsubscribe = () => {};
+    fetchLegacyUid().finally(() => {
+      if (!isMounted) return;
+      const colRef = collection(db, `users/${effectiveUid}/invoices`);
+      unsubscribe = onSnapshot(
+        colRef,
+        (snapshot) => {
+          if (!isMounted) return;
+          const currentDeleted = getDeletedInvoiceIds();
+          const firestoreIds = new Set<string>();
+          const map = new Map<string, SavedInvoice>();
 
-    // Listen to custom event for voice assistant background creation
-    window.addEventListener('pastInvoicesChanged', loadInvoices);
+          snapshot.forEach((docSnap) => {
+            const data = { id: docSnap.id, ...docSnap.data() } as SavedInvoice;
+            if (data?.id && !currentDeleted.has(data.id)) {
+              firestoreIds.add(data.id);
+              map.set(data.id, data);
+            }
+          });
+
+          // Merge any invoices previously saved under user.uid
+          for (const leg of legacyUserInvoices) {
+            if (leg?.id && !currentDeleted.has(leg.id) && !map.has(leg.id)) {
+              map.set(leg.id, leg);
+            }
+          }
+
+          // Merge any invoices present in localStorage (including legacy preferences/default backups)
+          const localList = readLocalPastInvoices();
+          for (const localInv of localList) {
+            if (!localInv?.id || currentDeleted.has(localInv.id)) continue;
+            const existing = map.get(localInv.id);
+            if (!existing) {
+              map.set(localInv.id, localInv);
+            } else if (!(localInv as any)._compactCache) {
+              const fsTime = Number((existing as any).updatedAt || existing.createdAt || 0);
+              const localTime = Number((localInv as any).updatedAt || localInv.createdAt || 0);
+              if (localTime > fsTime) {
+                map.set(localInv.id, localInv);
+              }
+            }
+          }
+
+          // Backfill any local/legacy invoices into individual Firestore documents so none can ever be lost
+          map.forEach((inv, id) => {
+            if (!firestoreIds.has(id) && !backfilledIds.has(id)) {
+              backfilledIds.add(id);
+              const sanitized = sanitizeInvoiceForFirestore(inv);
+              setDoc(doc(db, `users/${effectiveUid}/invoices/${id}`), sanitized).catch((err) => {
+                console.warn(`Backfill of invoice ${id} to Firestore skipped:`, err);
+              });
+            }
+          });
+
+          const mergedSorted = sortInvoicesDesc(Array.from(map.values()));
+          setSavedInvoices(mergedSorted);
+          syncInvoicesToLocalStorage(mergedSorted);
+          setLoadingInvoices(false);
+        },
+        (err) => {
+          console.error("Firestore invoices listener error:", err);
+          loadLocalOnly();
+          setLoadingInvoices(false);
+        }
+      );
+    });
 
     return () => {
-      window.removeEventListener('pastInvoicesChanged', loadInvoices);
+      isMounted = false;
+      window.removeEventListener('pastInvoicesChanged', loadLocalOnly);
+      unsubscribe();
     };
-  }, []);
+  }, [effectiveUid, user?.uid]);
 
   // Set active tab based on query params
   useEffect(() => {
@@ -483,7 +689,7 @@ export function Invoices() {
     // Only clear Sections 2 & 3: Client Details & Line Items
     setBilledToName("");
     setBilledToEmail("");
-    setInvoiceDate("");
+    setInvoiceDate(getTodayISODate());
     
     if (isItemsLocked) {
       const data = localStorage.getItem('invoiceItemsData');
@@ -502,30 +708,25 @@ export function Invoices() {
     }
   };
 
-  // Local Storage & Copy Actions
+  // Local Storage & Cloud Firestore Actions
   const handleSaveInvoice = async () => {
     setSaving(true);
     setSaveSuccess(false);
+    setSaveError(null);
 
     const totalAmount = items.reduce((sum, item) => sum + (Number(item.price) || 0), 0);
-    
     const newId = currentInvoiceId || `inv_${Date.now()}`;
-    
-    const existingStored = localStorage.getItem('pastInvoices');
-    let existingStatus: 'paid' | 'unpaid' = 'unpaid';
-    if (existingStored) {
-      try {
-        const parsedInvs = JSON.parse(existingStored) as SavedInvoice[];
-        const found = parsedInvs.find(inv => inv.id === currentInvoiceId);
-        if (found && found.status) {
-          existingStatus = found.status;
-        }
-      } catch (e) {
-        console.error("Error reading existing invoices status", e);
-      }
-    }
 
-    const invoiceData: SavedInvoice = {
+    const localInvoices = readLocalPastInvoices();
+    const existingFromState = savedInvoices.find(inv => inv.id === currentInvoiceId);
+    const existingFromLocal = localInvoices.find(inv => inv.id === currentInvoiceId);
+    const existingMatch = existingFromState || existingFromLocal;
+
+    const existingStatus: 'paid' | 'unpaid' = existingMatch?.status === 'paid' ? 'paid' : 'unpaid';
+    const existingCreatedAt = existingMatch?.createdAt || Date.now();
+    const existingShortShareId = existingMatch?.shortShareId;
+
+    const invoiceData: SavedInvoice & { updatedAt: number } = {
       id: newId,
       invoiceNo,
       invoiceDate,
@@ -553,45 +754,54 @@ export function Invoices() {
       logoImageScale,
       totalAmount,
       status: existingStatus,
-      createdAt: Date.now()
+      ...(existingShortShareId ? { shortShareId: existingShortShareId } : {}),
+      createdAt: existingCreatedAt,
+      updatedAt: Date.now(),
     };
-    
+
+    const sanitizedInvoice = sanitizeInvoiceForFirestore(invoiceData) as SavedInvoice;
+
     try {
-      let updatedInvoices: SavedInvoice[] = [];
-      const stored = localStorage.getItem('pastInvoices');
-      if (stored) {
-        updatedInvoices = JSON.parse(stored) as SavedInvoice[];
-      }
+      removeDeletedInvoiceId(newId);
 
-      const existingIndex = updatedInvoices.findIndex(inv => inv.id === currentInvoiceId);
-      if (existingIndex > -1) {
-        // Keep original createdAt
-        invoiceData.createdAt = updatedInvoices[existingIndex].createdAt || invoiceData.createdAt;
-        updatedInvoices[existingIndex] = invoiceData;
-      } else {
-        updatedInvoices.push(invoiceData);
-        setCurrentInvoiceId(newId);
-      }
-
-      localStorage.setItem('pastInvoices', JSON.stringify(updatedInvoices));
-      
-      // Mirror to cloud for public links
-      if (user?.uid) {
-        try {
-          await setDoc(doc(db, `users/${user.uid}/invoices/${newId}`), invoiceData);
-        } catch (e) {
-          console.error("Failed to sync invoice to cloud:", e);
+      // Save individual document to Firestore FIRST (avoids 1MB limit on preferences/default)
+      if (effectiveUid) {
+        await setDoc(doc(db, `users/${effectiveUid}/invoices/${newId}`), sanitizedInvoice);
+        if (sanitizedInvoice.shortShareId) {
+          setDoc(doc(db, `shared_links/${sanitizedInvoice.shortShareId}`), {
+            type: 'invoice',
+            data: sanitizedInvoice,
+            ownerUid: effectiveUid,
+            updatedAt: new Date().toISOString()
+          }, { merge: true }).catch(() => {});
         }
       }
-      
-      // Instantly update local React state with sorted array
-      const sorted = sortInvoicesDesc(updatedInvoices);
+
+      // Merge into state & local cache without losing any existing invoices
+      const mergedMap = new Map<string, SavedInvoice>();
+      for (const inv of localInvoices) {
+        if (inv?.id) mergedMap.set(inv.id, inv);
+      }
+      for (const inv of savedInvoices) {
+        if (inv?.id) mergedMap.set(inv.id, inv);
+      }
+      mergedMap.set(newId, sanitizedInvoice);
+
+      const sorted = sortInvoicesDesc(Array.from(mergedMap.values()));
       setSavedInvoices(sorted);
+      syncInvoicesToLocalStorage(sorted);
+      setCurrentInvoiceId(newId);
 
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);
-      } catch (err) {
+    } catch (err: any) {
       console.error("Error saving invoice:", err);
+      const errMsg = err?.message || "Failed to save invoice to the database.";
+      if (errMsg.toLowerCase().includes('longer than') || errMsg.toLowerCase().includes('exceeds the maximum size')) {
+        setSaveError("This invoice's uploaded logo/signature image exceeds the 1MB database document limit. Please upload smaller images and try again.");
+      } else {
+        setSaveError(`Could not save invoice: ${errMsg}`);
+      }
     } finally {
       setSaving(false);
     }
@@ -603,25 +813,21 @@ export function Invoices() {
     let shortId = invoice.shortShareId;
     if (!shortId) {
       shortId = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const stored = localStorage.getItem('pastInvoices');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        const idx = parsed.findIndex((i) => i.id === invoice.id);
-        if (idx > -1) {
-          parsed[idx].shortShareId = shortId;
-          localStorage.setItem('pastInvoices', JSON.stringify(parsed));
-          setSavedInvoices(parsed);
-          invoice.shortShareId = shortId;
-        }
+      invoice = { ...invoice, shortShareId: shortId };
+      const updatedList = savedInvoices.map((i) => (i.id === invoice.id ? invoice : i));
+      setSavedInvoices(updatedList);
+      syncInvoicesToLocalStorage(updatedList);
+      if (effectiveUid) {
+        setDoc(doc(db, `users/${effectiveUid}/invoices/${invoice.id}`), { shortShareId: shortId }, { merge: true }).catch(() => {});
       }
     }
 
-    if (user?.uid) {
+    if (effectiveUid) {
       try {
         await setDoc(doc(db, `shared_links/${shortId}`), {
           type: 'invoice',
-          data: invoice,
-          ownerUid: user.uid,
+          data: sanitizeInvoiceForFirestore(invoice),
+          ownerUid: effectiveUid,
           createdAt: new Date().toISOString()
         });
       } catch (e) {
@@ -737,37 +943,25 @@ export function Invoices() {
     e.stopPropagation();
     
     const newId = `inv_${Date.now()}`;
-    const duplicatedInvoice: SavedInvoice = {
+    const duplicatedRaw: SavedInvoice = {
       ...invoice,
       id: newId,
       invoiceNo: `${invoice.invoiceNo}-DUP`,
-      createdAt: new Date().toISOString()
+      createdAt: Date.now()
     };
-    
-    // Remove shortShareId so it generates a new link when shared
-    delete duplicatedInvoice.shortShareId;
+    delete duplicatedRaw.shortShareId;
+    const duplicatedInvoice = sanitizeInvoiceForFirestore(duplicatedRaw) as SavedInvoice;
 
-    const existingStored = localStorage.getItem('pastInvoices');
-    let parsed: SavedInvoice[] = [];
-    if (existingStored) {
-      try {
-        parsed = JSON.parse(existingStored) as SavedInvoice[];
-      } catch(e) {}
-    }
-    
-    parsed.push(duplicatedInvoice);
-    const sorted = sortInvoicesDesc(parsed);
-    localStorage.setItem('pastInvoices', JSON.stringify(sorted));
-    setSavedInvoices(sorted);
-    
-    // Also save to firebase if user logged in
-    const authUser = auth.currentUser;
-    if (authUser?.uid) {
-      try {
-        await setDoc(doc(db, `users/${authUser.uid}/invoices/${newId}`), duplicatedInvoice);
-      } catch (err) {
-        console.error("Cloud sync failed for duplicate:", err);
+    try {
+      if (effectiveUid) {
+        await setDoc(doc(db, `users/${effectiveUid}/invoices/${newId}`), duplicatedInvoice);
       }
+      const updated = sortInvoicesDesc([...savedInvoices, duplicatedInvoice]);
+      setSavedInvoices(updated);
+      syncInvoicesToLocalStorage(updated);
+    } catch (err) {
+      console.error("Cloud sync failed for duplicate:", err);
+      setSaveError("Could not duplicate invoice. Please try again.");
     }
   };
 
@@ -775,16 +969,24 @@ export function Invoices() {
     e.stopPropagation();
     
     try {
-      const stored = localStorage.getItem('pastInvoices');
-      const invoices = stored ? JSON.parse(stored) as SavedInvoice[] : [];
-      const updated = invoices.filter(inv => inv.id !== invoiceId);
-      localStorage.setItem('pastInvoices', JSON.stringify(updated));
+      addDeletedInvoiceId(invoiceId);
+      const updated = savedInvoices.filter(inv => inv.id !== invoiceId);
       setSavedInvoices(updated);
+      syncInvoicesToLocalStorage(updated);
       
       if (currentInvoiceId === invoiceId) {
         setCurrentInvoiceId(null);
       }
-      } catch (err) {
+
+      if (effectiveUid) {
+        await deleteDoc(doc(db, `users/${effectiveUid}/invoices/${invoiceId}`)).catch((err) => {
+          console.error("Error deleting invoice from Firestore:", err);
+        });
+        if (user?.uid && user.uid !== effectiveUid) {
+          await deleteDoc(doc(db, `users/${user.uid}/invoices/${invoiceId}`)).catch(() => {});
+        }
+      }
+    } catch (err) {
       console.error("Error deleting invoice:", err);
     }
   };
@@ -792,34 +994,66 @@ export function Invoices() {
   const handleToggleInvoiceStatus = (invoiceId: string, event: React.MouseEvent) => {
     event.stopPropagation();
     try {
-      const stored = localStorage.getItem('pastInvoices');
-      if (stored) {
-        const invoices = JSON.parse(stored) as SavedInvoice[];
-        const updated = invoices.map(inv => {
-          if (inv.id === invoiceId) {
-            return {
-              ...inv,
-              status: inv.status === 'paid' ? 'unpaid' : 'paid'
-            } as SavedInvoice;
-          }
-          return inv;
+      let toggledStatus: 'paid' | 'unpaid' = 'unpaid';
+      const updated = savedInvoices.map(inv => {
+        if (inv.id === invoiceId) {
+          toggledStatus = inv.status === 'paid' ? 'unpaid' : 'paid';
+          return {
+            ...inv,
+            status: toggledStatus
+          } as SavedInvoice;
+        }
+        return inv;
+      });
+      const sorted = sortInvoicesDesc(updated);
+      setSavedInvoices(sorted);
+      syncInvoicesToLocalStorage(sorted);
+
+      if (effectiveUid) {
+        setDoc(doc(db, `users/${effectiveUid}/invoices/${invoiceId}`), {
+          status: toggledStatus,
+          updatedAt: Date.now()
+        }, { merge: true }).catch((err) => {
+          console.error("Error updating invoice status in cloud:", err);
         });
-        localStorage.setItem('pastInvoices', JSON.stringify(updated));
-        
-        const sorted = sortInvoicesDesc(updated);
-        setSavedInvoices(sorted);
       }
-      } catch (err) {
+    } catch (err) {
       console.error("Error toggling invoice status:", err);
     }
   };
 
   const handleNewInvoiceDraft = () => {
     setCurrentInvoiceId(null);
+    setSaveSuccess(false);
+    setSaveError(null);
     handleResetToEmpty();
     setInvoiceNo("");
-    
+    setCurrencySymbol("$");
+    setSubtextStyle("italic");
+
     // Load locked sections or reset
+    if (isThemeLocked) {
+      try {
+        const savedTheme = localStorage.getItem('invoiceThemeData');
+        setInvoiceTheme((savedTheme as ThemeKey) || "alabaster");
+      } catch {
+        setInvoiceTheme("alabaster");
+      }
+    } else {
+      setInvoiceTheme("alabaster");
+    }
+
+    if (isTypographyLocked) {
+      try {
+        const savedTypography = localStorage.getItem('invoiceTypographyData');
+        setInvoiceTypography(savedTypography || "modern");
+      } catch {
+        setInvoiceTypography("modern");
+      }
+    } else {
+      setInvoiceTypography("modern");
+    }
+
     if (isLogoLocked) {
       const data = localStorage.getItem('invoiceLogoData');
       if (data) {
@@ -868,11 +1102,26 @@ export function Invoices() {
       setPhone("+0 000 000 0000");
       setEmail("contact@loremipsum.com");
       setWebsite("www.loremipsum.com");
+      setThankYouMessage("THANK YOU FOR YOUR BUSINESS");
     }
 
     setActiveTab("create");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
+
+  const handleNewInvoiceDraftRef = useRef<() => void>(() => {});
+  handleNewInvoiceDraftRef.current = handleNewInvoiceDraft;
+
+  useEffect(() => {
+    const handleSidebarInvoicesClick = () => {
+      try {
+        localStorage.removeItem('viewInvoiceId');
+      } catch {}
+      handleNewInvoiceDraftRef.current();
+    };
+    window.addEventListener('newInvoiceNavClick', handleSidebarInvoicesClick);
+    return () => window.removeEventListener('newInvoiceNavClick', handleSidebarInvoicesClick);
+  }, []);
 
   // Image upload handlers
   const handleLogoUpload = (file: File) => {
@@ -1056,7 +1305,7 @@ export function Invoices() {
                 onClick={() => setActiveTab("past")}
                 className="col-span-2 w-full sm:w-auto px-3.5 py-2.5 border-2 border-black bg-white text-neutral-950 hover:bg-neutral-100 font-headline font-bold text-xs flex items-center justify-center gap-1.5 hover:translate-x-0.5 hover:translate-y-0.5 active:scale-95 transition-all neu-shadow-sm relative"
               >
-                <History className="w-3.5 h-3.5" /> PAST INVOICES
+                <History className="w-3.5 h-3.5" /> SAVED INVOICES
                 {savedInvoices.length > 0 && (
                   <span className="text-[9px] px-1.5 py-0.2 font-mono font-bold border border-black ml-1 shrink-0 bg-black text-white">
                     {savedInvoices.length}
@@ -1082,8 +1331,19 @@ export function Invoices() {
         <div className="mb-6 border-2 border-black bg-emerald-50 text-emerald-950 p-3.5 font-body text-xs flex items-center gap-2 animate-in fade-in duration-200 neu-shadow-sm">
           <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 animate-bounce" />
           <span>
-            Invoice <strong className="font-headline font-black uppercase text-[10px] tracking-wider text-emerald-900">#{invoiceNo}</strong> successfully saved to your local storage.
+            Invoice <strong className="font-headline font-black uppercase text-[10px] tracking-wider text-emerald-900">#{invoiceNo}</strong> successfully saved.
           </span>
+        </div>
+      )}
+      {saveError && (
+        <div className="mb-6 border-2 border-black bg-red-50 text-red-950 p-3.5 font-body text-xs flex items-center justify-between gap-2 animate-in fade-in duration-200 neu-shadow-sm">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            <span>{saveError}</span>
+          </div>
+          <button onClick={() => setSaveError(null)} className="font-headline font-black text-xs uppercase px-2 py-0.5 border border-black bg-white">
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -2015,6 +2275,25 @@ export function Invoices() {
               );
             });
 
+            const totalInvoicePages = Math.max(1, Math.ceil(filteredInvoices.length / invoicesPerPage));
+            const safeInvoicesPage = Math.min(invoicesPage, totalInvoicePages);
+            const paginatedInvoices = filteredInvoices.slice(
+              (safeInvoicesPage - 1) * invoicesPerPage,
+              safeInvoicesPage * invoicesPerPage
+            );
+
+            const getVisiblePageNumbers = (current: number, total: number): (number | 'ellipsis')[] => {
+              if (total <= 7) return Array.from({ length: total }, (_, idx) => idx + 1);
+              const pages: (number | 'ellipsis')[] = [1];
+              if (current > 3) pages.push('ellipsis');
+              const start = Math.max(2, current - 1);
+              const end = Math.min(total - 1, current + 1);
+              for (let p = start; p <= end; p++) pages.push(p);
+              if (current < total - 2) pages.push('ellipsis');
+              pages.push(total);
+              return pages;
+            };
+
             return (
               <div className="space-y-6">
                 {/* Client Search Bar */}
@@ -2027,12 +2306,12 @@ export function Invoices() {
                       type="text"
                       placeholder="Search clients by name, email, or invoice #..."
                       value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onChange={(e) => { setSearchQuery(e.target.value); setInvoicesPage(1); }}
                       className="block w-full pl-10 pr-12 py-2.5 bg-white border-2 border-black font-body text-xs placeholder-neutral-400 focus:outline-none focus:ring-0 neu-shadow-sm transition-all focus:translate-x-[1px] focus:translate-y-[1px]"
                     />
                     {searchQuery && (
                       <button
-                        onClick={() => setSearchQuery("")}
+                        onClick={() => { setSearchQuery(""); setInvoicesPage(1); }}
                         className="absolute inset-y-0 right-0 pr-3 flex items-center text-sm font-headline font-black uppercase tracking-wider text-red-600 hover:text-red-800"
                       >
                         CLEAR
@@ -2053,15 +2332,16 @@ export function Invoices() {
                       No saved records match your search query "{searchQuery}".
                     </p>
                     <button
-                      onClick={() => setSearchQuery("")}
+                      onClick={() => { setSearchQuery(""); setInvoicesPage(1); }}
                       className="px-3 py-1.5 bg-white text-black hover:bg-neutral-100 border-2 border-black font-headline font-bold text-sm uppercase tracking-wider transition-all neu-shadow-sm"
                     >
                       Clear Search Filter
                     </button>
                   </div>
                 ) : (
+                  <>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                    {filteredInvoices.map((inv) => (
+                    {paginatedInvoices.map((inv) => (
                       <div 
                         key={inv.id}
                         onClick={() => handleLoadInvoice(inv)}
@@ -2173,6 +2453,43 @@ export function Invoices() {
                       </div>
                     ))}
                   </div>
+                  {totalInvoicePages > 1 && (
+                    <div className="p-3 md:p-4 border-2 border-black flex flex-col sm:flex-row items-center justify-between gap-4 bg-white neu-shadow-sm">
+                      <span className="font-body font-bold text-xs md:text-sm uppercase tracking-tight">
+                        Showing {filteredInvoices.length === 0 ? 0 : (safeInvoicesPage - 1) * invoicesPerPage + 1} to {Math.min(filteredInvoices.length, safeInvoicesPage * invoicesPerPage)} of {filteredInvoices.length} Entries
+                      </span>
+                      <div className="flex flex-wrap gap-1 md:gap-2 justify-center">
+                        <button
+                          disabled={safeInvoicesPage === 1}
+                          onClick={() => setInvoicesPage(p => Math.max(1, p - 1))}
+                          className="px-2 py-1 border border-black bg-surface-container-lowest font-bold text-xs hover:bg-surface-container-high disabled:opacity-50 transition-colors uppercase"
+                        >
+                          PREV
+                        </button>
+                        {getVisiblePageNumbers(safeInvoicesPage, totalInvoicePages).map((item, idx) =>
+                          item === 'ellipsis' ? (
+                            <span key={`e-${idx}`} className="px-2 py-1 font-bold text-xs text-neutral-500">...</span>
+                          ) : (
+                            <button
+                              key={item}
+                              onClick={() => setInvoicesPage(item)}
+                              className={`px-2.5 py-1 border border-black font-bold text-xs transition-colors ${safeInvoicesPage === item ? 'bg-neutral-200 text-black font-extrabold' : 'bg-surface-container-lowest hover:bg-surface-container-high'}`}
+                            >
+                              {item}
+                            </button>
+                          )
+                        )}
+                        <button
+                          disabled={safeInvoicesPage === totalInvoicePages}
+                          onClick={() => setInvoicesPage(p => Math.min(totalInvoicePages, p + 1))}
+                          className="px-2 py-1 border border-black bg-surface-container-lowest font-bold text-xs hover:bg-surface-container-high disabled:opacity-50 transition-colors uppercase"
+                        >
+                          NEXT
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  </>
                 )}
               </div>
             );
