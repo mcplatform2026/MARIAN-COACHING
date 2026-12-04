@@ -2,6 +2,7 @@ import { collection, addDoc, query, onSnapshot, orderBy, serverTimestamp, delete
 import { db } from '../lib/firebase';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../components/AuthProvider';
+import { assertFirestoreDocSize } from '../utils/firestoreSize';
 
 export interface Session {
   id: string;
@@ -48,6 +49,7 @@ export const useSessions = () => {
 
   const addSession = async (data: Omit<Session, 'id' | 'createdAt'>) => {
     if (!user || !dbUid) throw new Error('User not authenticated');
+    assertFirestoreDocSize(data, 'Session / notes');
     await addDoc(collection(db, `users/${dbUid}/sessions`), {
       ...data,
       createdAt: serverTimestamp()
@@ -56,6 +58,7 @@ export const useSessions = () => {
   
   const updateSession = async (id: string, data: Partial<Omit<Session, 'id' | 'createdAt'>>) => {
     if (!user || !dbUid) throw new Error('User not authenticated');
+    assertFirestoreDocSize(data, 'Session / notes');
     await updateDoc(doc(db, `users/${dbUid}/sessions/${id}`), {
       ...data
     });

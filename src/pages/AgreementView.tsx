@@ -10,6 +10,7 @@ import html2canvas from "html2canvas-pro";
 import html2pdf from "html2pdf.js";
 import { formatDateToMMDDYYYY } from "../utils/dateFormat";
 import { generateUniversalPDF } from "../utils/pdfGenerator";
+import { assertFirestoreDocSize, safeLocalStorageSet } from "../utils/firestoreSize";
 
 const themes: any = {
   white: {
@@ -234,7 +235,7 @@ export function AgreementView() {
           }
           if (data.status === "accepted") {
             setAccepted(true);
-            localStorage.setItem(`agreement_${id}_status`, "Signed");
+            safeLocalStorageSet(`agreement_${id}_status`, "Signed");
           }
         } else {
           setError("Agreement not found");
@@ -293,16 +294,19 @@ export function AgreementView() {
     try {
       setLoading(true);
 
+      const signedPayload = {
+        status: "accepted",
+        clientSignature: clientSig,
+        acceptedAt: new Date().toISOString(),
+      };
+      assertFirestoreDocSize({ ...agreement, ...signedPayload }, "Signed agreement");
+
       // Update localStorage as requested
-      localStorage.setItem(`agreement_${finalId}_status`, "Signed");
+      safeLocalStorageSet(`agreement_${finalId}_status`, "Signed");
 
       const docRef = doc(db, `users/${finalUid}/agreements/${finalId}`);
       try {
-        await updateDoc(docRef, {
-          status: "accepted",
-          clientSignature: clientSig,
-          acceptedAt: new Date().toISOString(),
-        });
+        await updateDoc(docRef, signedPayload);
       } catch (dbErr) {
         console.warn("Database update failed, but proceeding locally:", dbErr);
       }
@@ -314,7 +318,7 @@ export function AgreementView() {
           await updateDoc(sharedDocRef, {
             "data.status": "accepted",
             "data.clientSignature": clientSig,
-            "data.acceptedAt": new Date().toISOString(),
+            "data.acceptedAt": signedPayload.acceptedAt,
           });
         } catch (sharedErr) {
           console.warn("Shared link update optional sync:", sharedErr);
@@ -325,14 +329,14 @@ export function AgreementView() {
         ...prev,
         clientSignature: clientSig || agreement.clientSignature,
         status: "accepted",
-        acceptedAt: new Date().toISOString(),
+        acceptedAt: signedPayload.acceptedAt,
       }));
       setAccepted(true);
 
       // Explicitly NO auto-download on signature! Client can click "Download PDF Copy" whenever they choose.
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      alert("Failed to sign the agreement. Permissions issue.");
+      alert(err?.message || "Failed to sign the agreement. Permissions issue.");
     } finally {
       setLoading(false);
     }

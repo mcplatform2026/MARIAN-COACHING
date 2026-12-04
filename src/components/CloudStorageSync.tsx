@@ -1,7 +1,31 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from './AuthProvider';
-import { doc, getDoc, setDoc, deleteField, onSnapshot } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, setDoc, deleteField, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import {
+  MAX_FIRESTORE_DOC_BYTES,
+  estimateFirestoreDocBytes,
+  syncInvoicesCacheSafe,
+} from '../utils/firestoreSize';
+
+const EXCLUDED_PREF_KEYS = new Set([
+  'pastInvoices',
+  'deletedInvoiceIds',
+  'viewInvoiceId',
+  'viewAgreementId',
+  'lastImportBatchId',
+  'marian_coaching_auth_active',
+  'defaultProviderSig',
+]);
+
+const isExcludedPrefKey = (key: string): boolean => {
+  if (!key) return true;
+  if (key.startsWith('firebase:')) return true;
+  if (EXCLUDED_PREF_KEYS.has(key)) return true;
+  if (/^agreement_.*_status$/.test(key)) return true;
+  if (key.startsWith('temp_') || key.startsWith('cache_')) return true;
+  return false;
+};
 
 const mergePastInvoicesArrays = (localJson: string | null, cloudJson: string | null): string | null => {
   if (!cloudJson) return localJson;
@@ -47,9 +71,11 @@ const mergePastInvoicesArrays = (localJson: string | null, cloudJson: string | n
 export function CloudStorageSync({ children }: { children: React.ReactNode }) {
   const { user, dbUid } = useAuth();
   const [synced, setSynced] = useState(false);
+  const currentCloudPrefsRef = useRef<Record<string, any>>({});
 
   useEffect(() => {
     if (!user || !dbUid) {
+      currentCloudPrefsRef.current = {};
       setSynced(true);
       return;
     }
@@ -57,50 +83,119 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
 
     const docRef = doc(db, `users/${dbUid}/preferences/default`);
 
-    // Perform initial upload if cloud is empty, otherwise populate localStorage
+    // Perform initial upload if cloud is empty, otherwise populate localStorage & safely migrate/prune bloat
     async function initialSync() {
       try {
         const snap = await getDoc(docRef);
         if (snap.exists()) {
           const cloudData = snap.data();
+          const nextCloudPrefs: Record<string, any> = {};
+          const pruneUpdates: Record<string, any> = {};
+          let legacyPastInvoicesJson: string | null = null;
+
           for (const key in cloudData) {
-            try {
-              if (key === 'pastInvoices') {
+            if (key === 'pastInvoices') {
+              legacyPastInvoicesJson = cloudData[key];
+              try {
                 const existingLocal = Storage.prototype.getItem.call(localStorage, 'pastInvoices');
                 const merged = mergePastInvoicesArrays(existingLocal, cloudData[key]);
                 if (merged !== null) {
-                  try {
-                    Storage.prototype.setItem.call(localStorage, 'pastInvoices', merged);
-                  } catch {
-                    // Fallback to compact cache if localStorage is near browser quota
-                    const parsed = JSON.parse(merged);
-                    const compact = Array.isArray(parsed)
-                      ? parsed.map((inv: any) => ({ ...inv, logoImage: null, signatureImage: null, _compactCache: true }))
-                      : parsed;
-                    Storage.prototype.setItem.call(localStorage, 'pastInvoices', JSON.stringify(compact));
+                  const parsed = JSON.parse(merged);
+                  if (Array.isArray(parsed)) {
+                    syncInvoicesCacheSafe(parsed);
                   }
                 }
-              } else {
-                Storage.prototype.setItem.call(localStorage, key, cloudData[key]);
+              } catch (storageErr) {
+                console.warn('Could not persist legacy pastInvoices to localStorage:', storageErr);
               }
+              continue;
+            }
+
+            if (isExcludedPrefKey(key)) {
+              pruneUpdates[key] = deleteField();
+              continue;
+            }
+
+            nextCloudPrefs[key] = cloudData[key];
+            try {
+              Storage.prototype.setItem.call(localStorage, key, cloudData[key]);
             } catch (storageErr) {
               console.warn(`Could not persist key "${key}" to localStorage:`, storageErr);
             }
+          }
+
+          currentCloudPrefsRef.current = nextCloudPrefs;
+
+          // Safely migrate any unmigrated legacy invoices out of preferences/default into individual docs
+          if (typeof legacyPastInvoicesJson === 'string' && legacyPastInvoicesJson.trim()) {
+            try {
+              const legacyParsed = JSON.parse(legacyPastInvoicesJson);
+              if (Array.isArray(legacyParsed)) {
+                let deletedIds = new Set<string>();
+                try {
+                  const delRaw = Storage.prototype.getItem.call(localStorage, 'deletedInvoiceIds');
+                  if (delRaw) deletedIds = new Set(JSON.parse(delRaw));
+                } catch {}
+
+                const existingSnap = await getDocs(collection(db, `users/${dbUid}/invoices`));
+                const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+
+                let allMigrated = true;
+                for (const rawInv of legacyParsed) {
+                  if (!rawInv?.id || deletedIds.has(rawInv.id) || existingIds.has(rawInv.id)) {
+                    continue;
+                  }
+                  try {
+                    const cleanInv = { ...rawInv };
+                    delete cleanInv._compactCache;
+                    if (estimateFirestoreDocBytes(cleanInv) <= MAX_FIRESTORE_DOC_BYTES) {
+                      await setDoc(doc(db, `users/${dbUid}/invoices/${rawInv.id}`), cleanInv);
+                      existingIds.add(rawInv.id);
+                    } else {
+                      allMigrated = false;
+                    }
+                  } catch (migrateErr) {
+                    allMigrated = false;
+                    console.warn(`Failed migrating legacy invoice ${rawInv?.id}:`, migrateErr);
+                  }
+                }
+
+                // Only delete legacy pastInvoices field from preferences/default once all valid records are safely migrated
+                if (allMigrated) {
+                  pruneUpdates.pastInvoices = deleteField();
+                }
+              }
+            } catch (parseErr) {
+              console.warn('Could not parse legacy pastInvoices during migration:', parseErr);
+            }
+          }
+
+          if (Object.keys(pruneUpdates).length > 0) {
+            setDoc(docRef, pruneUpdates, { merge: true }).catch((err) =>
+              console.warn('Could not prune temporary cache keys from preferences/default:', err)
+            );
           }
         } else {
           const localData: Record<string, string> = {};
           for (let i = 0; i < localStorage.length; i++) {
             const key = localStorage.key(i);
-            if (key && !key.startsWith('firebase:') && key !== 'pastInvoices' && key !== 'deletedInvoiceIds') {
-              localData[key] = localStorage.getItem(key) || '';
+            if (key && !isExcludedPrefKey(key)) {
+              const val = localStorage.getItem(key) || '';
+              const candidate = { ...localData, [key]: val };
+              if (estimateFirestoreDocBytes(candidate) <= MAX_FIRESTORE_DOC_BYTES) {
+                localData[key] = val;
+              } else {
+                console.warn(`Skipping oversized key "${key}" during initial preferences upload to stay under 1MB.`);
+              }
             }
           }
+          currentCloudPrefsRef.current = { ...localData };
           if (Object.keys(localData).length > 0) {
             await setDoc(docRef, localData, { merge: true });
           }
         }
       } catch (err) {
-        console.error("Cloud initial sync failed:", err);
+        console.error('Cloud initial sync failed:', err);
       } finally {
         setSynced(true);
       }
@@ -112,15 +207,17 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
   // Listen to remote changes
   useEffect(() => {
     if (!user || !dbUid || !synced) return;
-    
+
     const docRef = doc(db, `users/${dbUid}/preferences/default`);
     const unsubscribe = onSnapshot(docRef, (snap) => {
       if (snap.exists()) {
         const cloudData = snap.data();
+        const nextCloudPrefs: Record<string, any> = {};
         let changed = false;
+
         for (const key in cloudData) {
-          // Invoices are synced directly via users/${dbUid}/invoices collection to avoid the 1MB doc limit
-          if (key === 'pastInvoices') continue;
+          if (isExcludedPrefKey(key)) continue;
+          nextCloudPrefs[key] = cloudData[key];
 
           if (cloudData[key] !== undefined && localStorage.getItem(key) !== cloudData[key]) {
             try {
@@ -129,22 +226,22 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
             } catch (storageErr) {
               console.warn(`Could not sync remote key "${key}" to localStorage:`, storageErr);
             }
-            
-            // Dispatch events for specific keys to trigger instant UI updates if needed
+
             if (key === 'brandName') {
-               window.dispatchEvent(new Event('brandNameChange'));
+              window.dispatchEvent(new Event('brandNameChange'));
             }
             if (key === 'brandColor') {
-               window.dispatchEvent(new Event('brandColorChange'));
+              window.dispatchEvent(new Event('brandColorChange'));
             }
             if (key === 'agreementLogo') {
-               window.dispatchEvent(new Event('agreementLogoChange'));
+              window.dispatchEvent(new Event('agreementLogoChange'));
             }
           }
         }
-        
+
+        currentCloudPrefsRef.current = nextCloudPrefs;
+
         if (changed) {
-          // Trigger a generic event just in case
           window.dispatchEvent(new Event('cloudSyncUpdated'));
         }
       }
@@ -153,44 +250,47 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, [user, dbUid, synced]);
 
-  // Intercept localStorage mutations to sync up to Firebase
+  // Intercept localStorage mutations to sync up to Firebase (excluding bloat & temporary keys)
   useEffect(() => {
     if (!user || !dbUid || !synced) return;
 
     const originalSetItem = localStorage.setItem;
     const originalRemoveItem = localStorage.removeItem;
 
-    localStorage.setItem = function(key, value) {
-      originalSetItem.apply(this, arguments);
-      if (typeof key === 'string' && !key.startsWith('firebase:')) {
-        if (key === 'pastInvoices') {
-          // Do not store monolithic pastInvoices JSON inside preferences/default (1MB Firestore doc limit).
-          // Still mirror lightweight status updates (e.g. Paid/Unpaid toggled from Dashboard) to individual invoice docs.
-          try {
-            const parsed = JSON.parse(String(value));
-            if (Array.isArray(parsed)) {
-              parsed.forEach((inv: any) => {
-                if (inv?.id && (inv.status === 'paid' || inv.status === 'unpaid')) {
-                  setDoc(doc(db, `users/${dbUid}/invoices/${inv.id}`), { status: inv.status }, { merge: true })
-                    .catch(() => {});
-                }
-              });
-            }
-          } catch {}
+    localStorage.setItem = function (key, value) {
+      try {
+        originalSetItem.apply(this, arguments as any);
+      } catch (storageErr) {
+        console.warn(`localStorage setItem quota warning for "${key}":`, storageErr);
+      }
+
+      if (typeof key === 'string' && !isExcludedPrefKey(key)) {
+        const projected = { ...currentCloudPrefsRef.current, [key]: value };
+        const bytes = estimateFirestoreDocBytes(projected);
+        if (bytes > MAX_FIRESTORE_DOC_BYTES) {
+          console.error(
+            `Skipped syncing preference "${key}" to cloud: preferences document would reach ${Math.round(bytes / 1024)}KB (1MB Firestore limit).`
+          );
           return;
         }
-        if (key === 'deletedInvoiceIds') return;
-
-        setDoc(doc(db, `users/${dbUid}/preferences/default`), { [key]: value }, { merge: true })
-          .catch(err => console.error("Cloud setItem sync failed", err));
+        currentCloudPrefsRef.current = projected;
+        setDoc(doc(db, `users/${dbUid}/preferences/default`), { [key]: value }, { merge: true }).catch((err) =>
+          console.error('Cloud setItem sync failed', err)
+        );
       }
     };
 
-    localStorage.removeItem = function(key) {
-      originalRemoveItem.apply(this, arguments);
-      if (typeof key === 'string' && !key.startsWith('firebase:') && key !== 'pastInvoices' && key !== 'deletedInvoiceIds') {
-        setDoc(doc(db, `users/${dbUid}/preferences/default`), { [key]: deleteField() }, { merge: true })
-          .catch(err => console.error("Cloud removeItem sync failed", err));
+    localStorage.removeItem = function (key) {
+      try {
+        originalRemoveItem.apply(this, arguments as any);
+      } catch {}
+      if (typeof key === 'string' && !isExcludedPrefKey(key)) {
+        const next = { ...currentCloudPrefsRef.current };
+        delete next[key];
+        currentCloudPrefsRef.current = next;
+        setDoc(doc(db, `users/${dbUid}/preferences/default`), { [key]: deleteField() }, { merge: true }).catch((err) =>
+          console.error('Cloud removeItem sync failed', err)
+        );
       }
     };
 
@@ -201,7 +301,11 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
   }, [user, dbUid, synced]);
 
   if (!synced) {
-    return <div className="min-h-screen flex items-center justify-center font-headline font-bold uppercase text-neutral-500 tracking-wider">Syncing Data...</div>;
+    return (
+      <div className="min-h-screen flex items-center justify-center font-headline font-bold uppercase text-neutral-500 tracking-wider">
+        Syncing Data...
+      </div>
+    );
   }
 
   return <>{children}</>;

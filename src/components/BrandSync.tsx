@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { doc, onSnapshot, setDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { useAuth } from "./AuthProvider";
+import { assertFirestoreDocSize, safeLocalStorageSet } from "../utils/firestoreSize";
 
 export function BrandSync() {
   const { user } = useAuth();
@@ -37,7 +38,7 @@ export function BrandSync() {
       // Handle brandName
       if (dbName) {
         if (localName !== dbName) {
-          localStorage.setItem("brandName", dbName);
+          safeLocalStorageSet("brandName", dbName);
           window.dispatchEvent(new Event("brandNameChange"));
         }
         lastDbName.current = dbName;
@@ -50,7 +51,7 @@ export function BrandSync() {
       // Handle brandColor
       if (dbColor) {
         if (localColor !== dbColor) {
-          localStorage.setItem("brandColor", dbColor);
+          safeLocalStorageSet("brandColor", dbColor);
           window.dispatchEvent(new Event("brandColorChange"));
         }
         lastDbColor.current = dbColor;
@@ -63,7 +64,7 @@ export function BrandSync() {
       // Handle invoiceLogoData
       if (dbInvoiceLogoData) {
         if (localInvoiceLogoData !== dbInvoiceLogoData) {
-          localStorage.setItem("invoiceLogoData", dbInvoiceLogoData);
+          safeLocalStorageSet("invoiceLogoData", dbInvoiceLogoData);
           window.dispatchEvent(new Event("invoiceLogoChange"));
         }
         lastInvoiceLogoData.current = dbInvoiceLogoData;
@@ -76,7 +77,7 @@ export function BrandSync() {
       // Handle agreementLogo
       if (dbAgreementLogo) {
         if (localAgreementLogo !== dbAgreementLogo) {
-          localStorage.setItem("agreementLogo", dbAgreementLogo);
+          safeLocalStorageSet("agreementLogo", dbAgreementLogo);
           window.dispatchEvent(new Event("agreementLogoChange"));
         }
         lastAgreementLogo.current = dbAgreementLogo;
@@ -87,9 +88,14 @@ export function BrandSync() {
       }
 
       if (needsWrite) {
-        setDoc(userDocRef, writeData, { merge: true }).catch(err => {
-          console.error("Error syncing local brand settings to Firestore:", err);
-        });
+        try {
+          assertFirestoreDocSize(writeData, "Brand settings");
+          setDoc(userDocRef, writeData, { merge: true }).catch(err => {
+            console.error("Error syncing local brand settings to Firestore:", err);
+          });
+        } catch (sizeErr) {
+          console.error(sizeErr);
+        }
       }
     });
 
@@ -125,6 +131,7 @@ export function BrandSync() {
           if (localAgreementLogo) updatePayload.agreementLogo = localAgreementLogo;
 
           try {
+            assertFirestoreDocSize(updatePayload, "Brand settings");
             await setDoc(userDocRef, updatePayload, { merge: true });
           } catch (err) {
             console.error("Error saving brand settings to Firestore:", err);

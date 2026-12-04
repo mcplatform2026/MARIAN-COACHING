@@ -42,6 +42,7 @@ import { useAuth } from "../components/AuthProvider";
 import { formatDateToMMDDYYYY } from "../utils/dateFormat";
 import { AmericanDateInput } from "../components/AmericanDateInput";
 import { processUploadedImage } from "../utils/imageCompress";
+import { assertFirestoreDocSize } from "../utils/firestoreSize";
 
 interface InvoiceItem {
   id: string;
@@ -763,18 +764,21 @@ export function Invoices() {
     const sanitizedInvoice = sanitizeInvoiceForFirestore(invoiceData) as SavedInvoice;
 
     try {
+      assertFirestoreDocSize(sanitizedInvoice, "Invoice");
       removeDeletedInvoiceId(newId);
 
       // Save individual document to Firestore FIRST (avoids 1MB limit on preferences/default)
       if (effectiveUid) {
         await setDoc(doc(db, `users/${effectiveUid}/invoices/${newId}`), sanitizedInvoice);
         if (sanitizedInvoice.shortShareId) {
-          setDoc(doc(db, `shared_links/${sanitizedInvoice.shortShareId}`), {
+          const sharedPayload = {
             type: 'invoice',
             data: sanitizedInvoice,
             ownerUid: effectiveUid,
             updatedAt: new Date().toISOString()
-          }, { merge: true }).catch(() => {});
+          };
+          assertFirestoreDocSize(sharedPayload, "Shared invoice link");
+          setDoc(doc(db, `shared_links/${sanitizedInvoice.shortShareId}`), sharedPayload, { merge: true }).catch(() => {});
         }
       }
 
@@ -825,14 +829,20 @@ export function Invoices() {
 
     if (effectiveUid) {
       try {
-        await setDoc(doc(db, `shared_links/${shortId}`), {
+        const sharedPayload = {
           type: 'invoice',
           data: sanitizeInvoiceForFirestore(invoice),
           ownerUid: effectiveUid,
           createdAt: new Date().toISOString()
-        });
-      } catch (e) {
+        };
+        assertFirestoreDocSize(sharedPayload, "Shared invoice link");
+        await setDoc(doc(db, `shared_links/${shortId}`), sharedPayload);
+      } catch (e: any) {
         console.error("Cloud sync failed before sharing:", e);
+        if (e?.message?.includes('too large')) {
+          alert(e.message);
+          return;
+        }
       }
     }
     
@@ -954,15 +964,16 @@ export function Invoices() {
     const duplicatedInvoice = sanitizeInvoiceForFirestore(duplicatedRaw) as SavedInvoice;
 
     try {
+      assertFirestoreDocSize(duplicatedInvoice, "Invoice duplicate");
       if (effectiveUid) {
         await setDoc(doc(db, `users/${effectiveUid}/invoices/${newId}`), duplicatedInvoice);
       }
       const updated = sortInvoicesDesc([...savedInvoices, duplicatedInvoice]);
       setSavedInvoices(updated);
       syncInvoicesToLocalStorage(updated);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Cloud sync failed for duplicate:", err);
-      setSaveError("Could not duplicate invoice. Please try again.");
+      setSaveError(err?.message || "Could not duplicate invoice. Please try again.");
     }
   };
 
@@ -1135,14 +1146,14 @@ export function Invoices() {
     if (file && file.type.startsWith("image/")) {
       try {
         const compressed = await processUploadedImage(file, {
-          maxBytes: 150 * 1024,
+          maxBytes: 100 * 1024,
           maxWidth: 700,
           maxHeight: 350,
           label: "Logo",
         });
         setLogoImage(compressed);
       } catch (err: any) {
-        alert(err?.message || "Logo is too large. Maximum allowed size is 150KB.");
+        alert(err?.message || "Logo is too large. Maximum allowed size is 100KB.");
       }
     }
   };

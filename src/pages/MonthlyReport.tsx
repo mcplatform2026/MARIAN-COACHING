@@ -1,5 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useLocation } from "react-router-dom";
+import { collection, getDocs } from "firebase/firestore";
+import { db } from "../lib/firebase";
+import { useAuth } from "../components/AuthProvider";
 import { useTransactions, Transaction } from "../hooks/useTransactions";
 import { useClients, Client } from "../hooks/useClients";
 import { useSessions, Session } from "../hooks/useSessions";
@@ -42,6 +45,8 @@ const MONTHS = [
 ];
 
 export function MonthlyReport() {
+  const { user, dbUid } = useAuth();
+  const effectiveUid = dbUid || user?.uid;
   const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
   const { transactions, loading: loadingTrans } = useTransactions();
   const { clients, loading: loadingClients } = useClients();
@@ -98,22 +103,53 @@ export function MonthlyReport() {
     };
   }, []);
 
-  // Fetch past invoices from local storage
+  // Fetch past invoices from Firestore + local storage cache
   useEffect(() => {
-    setLoadingInvoices(true);
-    try {
-      const stored = localStorage.getItem('pastInvoices');
-      if (stored) {
-        setSavedInvoices(JSON.parse(stored) as SavedInvoice[]);
-      } else {
-        setSavedInvoices([]);
+    let active = true;
+    const loadInvoices = async () => {
+      setLoadingInvoices(true);
+      let deletedIds = new Set<string>();
+      try {
+        const delRaw = Storage.prototype.getItem.call(localStorage, 'deletedInvoiceIds');
+        if (delRaw) deletedIds = new Set(JSON.parse(delRaw));
+      } catch {}
+
+      const map = new Map<string, SavedInvoice>();
+      try {
+        const stored = Storage.prototype.getItem.call(localStorage, 'pastInvoices');
+        if (stored) {
+          const parsed = JSON.parse(stored) as SavedInvoice[];
+          if (Array.isArray(parsed)) {
+            parsed.forEach((inv) => {
+              if (inv?.id && !deletedIds.has(inv.id)) map.set(inv.id, inv);
+            });
+          }
+        }
+      } catch (e) {
+        console.error("Error reading past invoices:", e);
       }
-    } catch (e) {
-      console.error("Error reading past invoices:", e);
-    } finally {
-      setLoadingInvoices(false);
-    }
-  }, []);
+
+      if (effectiveUid) {
+        try {
+          const snap = await getDocs(collection(db, `users/${effectiveUid}/invoices`));
+          snap.forEach((d) => {
+            if (!deletedIds.has(d.id)) {
+              map.set(d.id, { id: d.id, ...d.data() } as SavedInvoice);
+            }
+          });
+        } catch (err) {
+          console.warn("Could not fetch cloud invoices for report:", err);
+        }
+      }
+
+      if (active) {
+        setSavedInvoices(Array.from(map.values()));
+        setLoadingInvoices(false);
+      }
+    };
+    loadInvoices();
+    return () => { active = false; };
+  }, [effectiveUid]);
 
   // Years option based on transactions + range around current year
   const yearsOptions = useMemo(() => {

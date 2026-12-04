@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../components/AuthProvider';
+import { assertFirestoreDocSize } from '../utils/firestoreSize';
 
 export function usePreferences() {
   const { user, dbUid } = useAuth();
@@ -30,6 +31,7 @@ export function usePreferences() {
 
   const updatePreferences = async (newPrefs: Record<string, any>) => {
     if (!user || !dbUid) return;
+    assertFirestoreDocSize({ ...preferences, ...newPrefs }, 'Preferences');
     const docRef = doc(db, `users/${dbUid}/preferences/default`);
     await setDoc(docRef, newPrefs, { merge: true });
   };

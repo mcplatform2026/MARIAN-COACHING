@@ -1,11 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { db } from '../lib/firebase';
+import { useAuth } from '../components/AuthProvider';
 import { useTransactions, Transaction } from '../hooks/useTransactions';
 import { useSessions } from '../hooks/useSessions';
 import { DataMigrationModal } from '../components/DataMigrationModal';
 import { Clock, FileText, CheckCircle2, ArrowUpRight, Download, Upload } from 'lucide-react';
 import { formatDateToMMDDYYYY } from '../utils/dateFormat';
 import { AmericanDateInput } from '../components/AmericanDateInput';
+import { safeLocalStorageSet, syncInvoicesCacheSafe } from '../utils/firestoreSize';
 
 const parseDateString = (dateStr: string) => {
   if (!dateStr) return null;
@@ -36,6 +40,8 @@ const parseDateString = (dateStr: string) => {
 };
 
 export function Dashboard() {
+  const { user, dbUid } = useAuth();
+  const effectiveUid = dbUid || user?.uid;
   const { transactions, loading, addTransaction, updateTransaction, removeTransaction } = useTransactions();
   const { sessions, loading: loadingSessions } = useSessions();
   const navigate = useNavigate();
@@ -48,46 +54,88 @@ export function Dashboard() {
   const [isMigrationModalOpen, setIsMigrationModalOpen] = useState(false);
 
   useEffect(() => {
-    const loadInvoices = () => {
+    const readDeletedIds = (): Set<string> => {
       try {
-        const stored = localStorage.getItem('pastInvoices');
-        if (stored) {
-          const parsed = JSON.parse(stored) as any[];
-          const unpaid = parsed.filter(inv => inv.status !== 'paid');
-          setUnpaidInvoices(unpaid);
-        } else {
-          setUnpaidInvoices([]);
-        }
-      } catch (e) {
-        console.error("Error loading past invoices on dashboard:", e);
+        const raw = Storage.prototype.getItem.call(localStorage, 'deletedInvoiceIds');
+        return raw ? new Set(JSON.parse(raw)) : new Set();
+      } catch {
+        return new Set();
       }
     };
 
-    loadInvoices();
-    window.addEventListener('storage', loadInvoices);
-    window.addEventListener('focus', loadInvoices);
-    return () => {
-      window.removeEventListener('storage', loadInvoices);
-      window.removeEventListener('focus', loadInvoices);
+    const readLocalInvoices = (): any[] => {
+      try {
+        const stored = Storage.prototype.getItem.call(localStorage, 'pastInvoices');
+        const parsed = stored ? JSON.parse(stored) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
     };
-  }, []);
 
-  const handleMarkAsPaid = (invoiceId: string) => {
-    try {
-      const stored = localStorage.getItem('pastInvoices');
-      if (stored) {
-        const parsed = JSON.parse(stored) as any[];
-        const updated = parsed.map(inv => {
-          if (inv.id === invoiceId) {
-            return { ...inv, status: 'paid' };
+    const loadLocalInvoices = () => {
+      const deletedIds = readDeletedIds();
+      const localList = readLocalInvoices().filter((inv) => inv?.id && !deletedIds.has(inv.id));
+      setUnpaidInvoices(localList.filter((inv) => inv.status !== 'paid'));
+    };
+
+    loadLocalInvoices();
+    window.addEventListener('storage', loadLocalInvoices);
+    window.addEventListener('focus', loadLocalInvoices);
+
+    let unsubscribe = () => {};
+    if (effectiveUid) {
+      unsubscribe = onSnapshot(
+        collection(db, `users/${effectiveUid}/invoices`),
+        (snapshot) => {
+          const deletedIds = readDeletedIds();
+          const map = new Map<string, any>();
+          snapshot.forEach((d) => {
+            if (!deletedIds.has(d.id)) {
+              map.set(d.id, { id: d.id, ...d.data() });
+            }
+          });
+          for (const localInv of readLocalInvoices()) {
+            if (localInv?.id && !deletedIds.has(localInv.id) && !map.has(localInv.id)) {
+              map.set(localInv.id, localInv);
+            }
           }
-          return inv;
-        });
-        localStorage.setItem('pastInvoices', JSON.stringify(updated));
-        window.dispatchEvent(new Event('storage'));
-        
-        const unpaid = updated.filter(inv => inv.status !== 'paid');
-        setUnpaidInvoices(unpaid);
+          const allInvoices = Array.from(map.values());
+          setUnpaidInvoices(allInvoices.filter((inv) => inv.status !== 'paid'));
+        },
+        () => {
+          loadLocalInvoices();
+        }
+      );
+    }
+
+    return () => {
+      window.removeEventListener('storage', loadLocalInvoices);
+      window.removeEventListener('focus', loadLocalInvoices);
+      unsubscribe();
+    };
+  }, [effectiveUid]);
+
+  const handleMarkAsPaid = async (invoiceId: string) => {
+    try {
+      setUnpaidInvoices((prev) => prev.filter((inv) => inv.id !== invoiceId));
+
+      try {
+        const stored = Storage.prototype.getItem.call(localStorage, 'pastInvoices');
+        if (stored) {
+          const parsed = JSON.parse(stored) as any[];
+          const updated = parsed.map((inv) => (inv.id === invoiceId ? { ...inv, status: 'paid', updatedAt: Date.now() } : inv));
+          syncInvoicesCacheSafe(updated);
+          window.dispatchEvent(new Event('storage'));
+        }
+      } catch {}
+
+      if (effectiveUid) {
+        await setDoc(
+          doc(db, `users/${effectiveUid}/invoices/${invoiceId}`),
+          { status: 'paid', updatedAt: Date.now() },
+          { merge: true }
+        );
       }
     } catch (e) {
       console.error("Error marking invoice as paid:", e);
@@ -95,7 +143,7 @@ export function Dashboard() {
   };
 
   const handleViewInvoice = (invoiceId: string) => {
-    localStorage.setItem('viewInvoiceId', invoiceId);
+    safeLocalStorageSet('viewInvoiceId', invoiceId);
     navigate('/invoices');
   };
 

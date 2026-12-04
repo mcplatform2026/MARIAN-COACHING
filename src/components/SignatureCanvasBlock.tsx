@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Upload, Type, PenTool, X, Lock } from 'lucide-react';
-import { processUploadedImage } from '../utils/imageCompress';
+import { processUploadedImage, compressCanvasSignature } from '../utils/imageCompress';
+import { safeLocalStorageSet } from '../utils/firestoreSize';
 
 interface SignatureCanvasBlockProps {
   initialSignature?: string | null;
@@ -124,7 +125,7 @@ export function SignatureCanvasBlock({ onSignatureReady, label = "Signature", in
 
   const handleDrawEnd = () => {
     if (canvasRef.current && hasDrawn) {
-      const dataUrl = canvasRef.current.toDataURL('image/png');
+      const dataUrl = compressCanvasSignature(canvasRef.current, 100 * 1024);
       setFinalSignature(dataUrl);
       onSignatureReady(dataUrl);
     }
@@ -159,7 +160,7 @@ export function SignatureCanvasBlock({ onSignatureReady, label = "Signature", in
       ctx.fillStyle = 'black';
       ctx.fillText(typedName, canvas.width / 2, canvas.height / 2);
       
-      const dataUrl = canvas.toDataURL('image/png');
+      const dataUrl = compressCanvasSignature(canvas, 100 * 1024);
       setFinalSignature(dataUrl);
       onSignatureReady(dataUrl);
     }
@@ -220,7 +221,7 @@ export function SignatureCanvasBlock({ onSignatureReady, label = "Signature", in
               if (onSaveDefault && finalSignature) {
                 onSaveDefault(finalSignature);
               } else if (finalSignature) {
-                localStorage.setItem('defaultProviderSig', finalSignature);
+                safeLocalStorageSet('defaultProviderSig', finalSignature);
                 alert('Signature saved as default! It will auto-load for future agreements.');
               }
             }}

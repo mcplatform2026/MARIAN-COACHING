@@ -3,12 +3,16 @@ import { useClients } from "../hooks/useClients";
 import { useAgreements } from "../hooks/useAgreements";
 import { useAuth } from "../components/AuthProvider";
 import { useNavigate } from "react-router-dom";
+import { collection, getDocs } from "firebase/firestore";
+import { db } from "../lib/firebase";
 import { Pencil, Trash2, FileText, ExternalLink, Link, Plus, Upload, Download, Undo2 } from "lucide-react";
 import { formatDateToMMDDYYYY } from "../utils/dateFormat";
 import { AmericanDateInput } from "../components/AmericanDateInput";
+import { safeLocalStorageSet } from "../utils/firestoreSize";
 
 export function Clients() {
-  const { user } = useAuth();
+  const { user, dbUid } = useAuth();
+  const effectiveUid = dbUid || user?.uid;
   const navigate = useNavigate();
   const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -54,15 +58,49 @@ export function Clients() {
   }, []);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem('pastInvoices');
-      if (stored) {
-        setPastInvoices(JSON.parse(stored));
+    let active = true;
+    const loadPastInvoices = async () => {
+      let deletedIds = new Set<string>();
+      try {
+        const delRaw = Storage.prototype.getItem.call(localStorage, 'deletedInvoiceIds');
+        if (delRaw) deletedIds = new Set(JSON.parse(delRaw));
+      } catch {}
+
+      const map = new Map<string, any>();
+      try {
+        const stored = Storage.prototype.getItem.call(localStorage, 'pastInvoices');
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((inv) => {
+              if (inv?.id && !deletedIds.has(inv.id)) map.set(inv.id, inv);
+            });
+          }
+        }
+      } catch (e) {
+        console.error("Error reading past invoices inside clients page", e);
       }
-    } catch (e) {
-      console.error("Error reading past invoices inside clients page", e);
-    }
-  }, [isModalOpen]);
+
+      if (effectiveUid) {
+        try {
+          const snap = await getDocs(collection(db, `users/${effectiveUid}/invoices`));
+          snap.forEach((d) => {
+            if (!deletedIds.has(d.id)) {
+              map.set(d.id, { id: d.id, ...d.data() });
+            }
+          });
+        } catch (err) {
+          console.warn("Could not fetch cloud invoices for clients page:", err);
+        }
+      }
+
+      if (active) {
+        setPastInvoices(Array.from(map.values()));
+      }
+    };
+    loadPastInvoices();
+    return () => { active = false; };
+  }, [isModalOpen, effectiveUid]);
 
   // Exact Requested State Sequence
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -89,12 +127,12 @@ export function Clients() {
   };
 
   const handleViewAppInvoice = (invId: string) => {
-    localStorage.setItem('viewInvoiceId', invId);
+    safeLocalStorageSet('viewInvoiceId', invId);
     navigate('/invoices');
   };
 
   const handleViewAppAgreement = (agrId: string) => {
-    localStorage.setItem('viewAgreementId', agrId);
+    safeLocalStorageSet('viewAgreementId', agrId);
     navigate('/agreements');
   };
 
@@ -240,7 +278,7 @@ export function Clients() {
           }
         }
         setLastImportBatchId(batchId);
-        localStorage.setItem('lastImportBatchId', batchId);
+        safeLocalStorageSet('lastImportBatchId', batchId);
       } finally {
         setIsUploading(false);
         if (e.target) e.target.value = '';
@@ -282,7 +320,7 @@ export function Clients() {
   });
 
   useEffect(() => {
-    localStorage.setItem('clientsFormSchema', JSON.stringify(formSchema));
+    safeLocalStorageSet('clientsFormSchema', JSON.stringify(formSchema));
   }, [formSchema]);
 
   const updateFormSchema = (id: string, key: string, value: any) => {
@@ -336,7 +374,7 @@ export function Clients() {
   });
 
   useEffect(() => {
-    localStorage.setItem('clientsTableColumns', JSON.stringify(columns));
+    safeLocalStorageSet('clientsTableColumns', JSON.stringify(columns));
   }, [columns]);
 
   // Sync table columns when form schema adds/removes fields
@@ -364,7 +402,7 @@ export function Clients() {
   }, [formSchema]);
 
   useEffect(() => {
-    localStorage.setItem('clientsTableLocked', JSON.stringify(isTableLocked));
+    safeLocalStorageSet('clientsTableLocked', JSON.stringify(isTableLocked));
   }, [isTableLocked]);
 
   const [resizingCol, setResizingCol] = useState<string | null>(null);

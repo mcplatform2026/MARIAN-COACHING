@@ -6,6 +6,7 @@ import { generateUniversalPDF } from '../utils/pdfGenerator';
 import { useAuth } from '../components/AuthProvider';
 import { db } from '../lib/firebase';
 import { doc, setDoc, updateDoc } from 'firebase/firestore';
+import { assertFirestoreDocSize } from '../utils/firestoreSize';
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Color } from '@tiptap/extension-color';
@@ -166,14 +167,20 @@ export function Agreements() {
 
     if (effectiveUid) {
       try {
-        await setDoc(doc(db, `shared_links/${shortId}`), {
+        const sharedPayload = {
           type: 'agreement',
           data: agreement,
           ownerUid: effectiveUid,
           createdAt: new Date().toISOString()
-        });
-      } catch (e) {
+        };
+        assertFirestoreDocSize(sharedPayload, 'Shared agreement link');
+        await setDoc(doc(db, `shared_links/${shortId}`), sharedPayload);
+      } catch (e: any) {
         console.error("Cloud sync failed before sharing:", e);
+        if (e?.message?.includes('too large')) {
+          alert(e.message);
+          return;
+        }
       }
     }
     

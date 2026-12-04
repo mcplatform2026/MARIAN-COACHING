@@ -63,6 +63,7 @@ import { SignatureCanvasBlock } from './SignatureCanvasBlock';
 import { formatDateToMMDDYYYY, getCurrentDateMMDDYYYY } from '../utils/dateFormat';
 import { AmericanDateInput } from './AmericanDateInput';
 import { processUploadedImage } from '../utils/imageCompress';
+import { safeLocalStorageSet } from '../utils/firestoreSize';
 import { 
   Palette, Building2, UserCircle, PenTool as PenToolIcon, Lock, Unlock, Type, FileText, Check, Upload, 
   Bold, Italic, Strikethrough, Heading1, Heading2, List, Pilcrow,
@@ -101,16 +102,16 @@ export function AgreementStudio({ onCancel, onCreate, brandColor, templates, ini
 
   useEffect(() => {
     if (isContentLocked) {
-      localStorage.setItem('defaultAgreementContent', formData.projectDetails);
+      safeLocalStorageSet('defaultAgreementContent', formData.projectDetails);
     }
   }, [formData.projectDetails, isContentLocked]);
 
   useEffect(() => {
     if (isSignaturesLocked) {
-      if (providerSig) localStorage.setItem('agreementProviderSig', providerSig);
+      if (providerSig) safeLocalStorageSet('agreementProviderSig', providerSig);
       else localStorage.removeItem('agreementProviderSig');
       if (formData.providerSignatureLabel) {
-        localStorage.setItem('defaultProviderName', formData.providerSignatureLabel);
+        safeLocalStorageSet('defaultProviderName', formData.providerSignatureLabel);
       }
     }
   }, [providerSig, isSignaturesLocked, formData.providerSignatureLabel]);
@@ -123,9 +124,9 @@ export function AgreementStudio({ onCancel, onCreate, brandColor, templates, ini
   }, []);
 
   const handleSaveDefaultSignature = (signature: string) => {
-    localStorage.setItem('agreementProviderSig', signature);
+    safeLocalStorageSet('agreementProviderSig', signature);
     if (formData.providerSignatureLabel) {
-      localStorage.setItem('defaultProviderName', formData.providerSignatureLabel);
+      safeLocalStorageSet('defaultProviderName', formData.providerSignatureLabel);
     }
     alert('Name and Signature saved as default! They will auto-load for future agreements.');
   };
@@ -156,10 +157,10 @@ export function AgreementStudio({ onCancel, onCreate, brandColor, templates, ini
 
   useEffect(() => {
     if (isThemeLocked) {
-      localStorage.setItem('agreementThemeLocked', 'true');
-      localStorage.setItem('agreementTheme', invoiceTheme);
-      localStorage.setItem('agreementTypography', invoiceTypography);
-      if (logoImage) { localStorage.setItem('agreementLogo', logoImage); window.dispatchEvent(new Event("agreementLogoChange")); }
+      safeLocalStorageSet('agreementThemeLocked', 'true');
+      safeLocalStorageSet('agreementTheme', invoiceTheme);
+      safeLocalStorageSet('agreementTypography', invoiceTypography);
+      if (logoImage) { safeLocalStorageSet('agreementLogo', logoImage); window.dispatchEvent(new Event("agreementLogoChange")); }
     } else {
       localStorage.removeItem('agreementThemeLocked');
       // don't remove the settings themselves so they stay if you unlock but don't change
@@ -246,14 +247,14 @@ export function AgreementStudio({ onCancel, onCreate, brandColor, templates, ini
   const handleLogoFile = async (file: File) => {
     try {
       const compressed = await processUploadedImage(file, {
-        maxBytes: 150 * 1024,
+        maxBytes: 100 * 1024,
         maxWidth: 700,
         maxHeight: 350,
         label: "Logo",
       });
       setLogoImage(compressed);
     } catch (err: any) {
-      alert(err?.message || "Logo is too large. Maximum allowed size is 150KB.");
+      alert(err?.message || "Logo is too large. Maximum allowed size is 100KB.");
     }
   };
 

@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
 import { Upload, X, FileText, CheckCircle2, Table } from 'lucide-react';
+import { collection, getDocs } from 'firebase/firestore';
+import { db } from '../lib/firebase';
+import { useAuth } from '../components/AuthProvider';
 import { useClients } from '../hooks/useClients';
 import { useTransactions } from '../hooks/useTransactions';
 import { useSessions } from '../hooks/useSessions';
@@ -16,6 +19,8 @@ export function DataMigrationModal({
   isOpen, 
   onClose
 }: DataMigrationModalProps) {
+  const { user, dbUid } = useAuth();
+  const effectiveUid = dbUid || user?.uid;
   const { clients } = useClients();
   const { transactions } = useTransactions();
   const { sessions } = useSessions();
@@ -28,15 +33,50 @@ export function DataMigrationModal({
   const [invoices, setInvoices] = useState<any[]>([]);
 
   React.useEffect(() => {
-    try {
-      const stored = localStorage.getItem('pastInvoices');
-      if (stored) {
-        setInvoices(JSON.parse(stored));
+    if (!isOpen) return;
+    let active = true;
+    const loadInvoices = async () => {
+      let deletedIds = new Set<string>();
+      try {
+        const delRaw = Storage.prototype.getItem.call(localStorage, 'deletedInvoiceIds');
+        if (delRaw) deletedIds = new Set(JSON.parse(delRaw));
+      } catch {}
+
+      const map = new Map<string, any>();
+      try {
+        const stored = Storage.prototype.getItem.call(localStorage, 'pastInvoices');
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((inv) => {
+              if (inv?.id && !deletedIds.has(inv.id)) map.set(inv.id, inv);
+            });
+          }
+        }
+      } catch (e) {
+        console.error('Failed to parse invoices from localStorage');
       }
-    } catch (e) {
-      console.error('Failed to parse invoices from localStorage');
-    }
-  }, []);
+
+      if (effectiveUid) {
+        try {
+          const snap = await getDocs(collection(db, `users/${effectiveUid}/invoices`));
+          snap.forEach((d) => {
+            if (!deletedIds.has(d.id)) {
+              map.set(d.id, { id: d.id, ...d.data() });
+            }
+          });
+        } catch (err) {
+          console.warn('Could not fetch cloud invoices for export:', err);
+        }
+      }
+
+      if (active) {
+        setInvoices(Array.from(map.values()));
+      }
+    };
+    loadInvoices();
+    return () => { active = false; };
+  }, [isOpen, effectiveUid]);
 
   const formatDateFromTimestamp = (ts: any) => {
     return formatDateToMMDDYYYY(ts);

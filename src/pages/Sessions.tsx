@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { formatDateToMMDDYYYY, formatToISODate } from "../utils/dateFormat";
 import { AmericanDateInput } from "../components/AmericanDateInput";
+import { assertFirestoreDocSize, safeLocalStorageSet } from "../utils/firestoreSize";
 
 export function Sessions() {
   const navigate = useNavigate();
@@ -164,6 +165,7 @@ export function Sessions() {
         apiKey: apiKey.trim()
       };
 
+      assertFirestoreDocSize(data, "Calendar settings");
       const settingsDocRef = doc(db, `users/${dbUid || user.uid}/calendar_settings`, "config");
       await setDoc(settingsDocRef, data);
       setSavedSettings(data);
@@ -216,7 +218,7 @@ export function Sessions() {
           }
         }
 
-        await setDoc(sessionDocRef, {
+        const syncedSessionPayload = {
           clientId: "external",
           clientName: evt.clientName || 'Calendar Client',
           clientEmail: evt.clientEmail || '',
@@ -228,7 +230,9 @@ export function Sessions() {
           status: evt.status,
           source: evt.source,
           createdAt: serverTimestamp()
-        }, { merge: true });
+        };
+        assertFirestoreDocSize(syncedSessionPayload, "Synced session");
+        await setDoc(sessionDocRef, syncedSessionPayload, { merge: true });
       } catch (err) {
         console.error("Error upserting synced event:", evt, err);
       }
@@ -687,8 +691,7 @@ export function Sessions() {
           return;
         }
 
-        const clientCol = collection(db, `users/${dbUid || user?.uid}/clients`);
-        const newClientDoc = await addDoc(clientCol, {
+        const newClientPayload = {
           name: newClientName.trim(),
           onboardingDate: new Date().toISOString().split('T')[0],
           finalPaymentDate: '',
@@ -697,7 +700,10 @@ export function Sessions() {
           projectUrl: '',
           invoiceUrl: newClientEmail.trim() || '', // Store email in invoiceUrl for billing integration
           timestamp: serverTimestamp()
-        });
+        };
+        assertFirestoreDocSize(newClientPayload, "Client record");
+        const clientCol = collection(db, `users/${dbUid || user?.uid}/clients`);
+        const newClientDoc = await addDoc(clientCol, newClientPayload);
         
         finalClientId = newClientDoc.id;
         finalClientName = newClientName.trim();
@@ -1310,7 +1316,7 @@ export function Sessions() {
                             finalUrl = 'https://' + finalUrl;
                           }
                           setEmbedUrl(finalUrl);
-                          localStorage.setItem("myEmbedUrl", finalUrl);
+                          safeLocalStorageSet("myEmbedUrl", finalUrl);
                         }}
                         className="w-full bg-black hover:bg-neutral-800 border-2 border-black py-3 font-headline font-bold uppercase text-[10px] tracking-wider text-white transition-all text-center active:translate-y-0.5"
                       >

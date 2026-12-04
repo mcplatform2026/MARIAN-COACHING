@@ -2,6 +2,7 @@ import { collection, addDoc, query, where, onSnapshot, orderBy, serverTimestamp,
 import { db } from '../lib/firebase';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../components/AuthProvider';
+import { assertFirestoreDocSize } from '../utils/firestoreSize';
 
 export interface Transaction {
   id: string;
@@ -39,6 +40,7 @@ export const useTransactions = () => {
 
   const addTransaction = async (data: Omit<Transaction, 'id' | 'timestamp'>) => {
     if (!user || !dbUid) throw new Error('User not authenticated');
+    assertFirestoreDocSize(data, 'Transaction');
     await addDoc(collection(db, `users/${dbUid}/transactions`), {
       ...data,
       timestamp: serverTimestamp()
@@ -47,6 +49,7 @@ export const useTransactions = () => {
   
   const updateTransaction = async (id: string, data: Partial<Omit<Transaction, 'id' | 'timestamp'>>) => {
     if (!user || !dbUid) throw new Error('User not authenticated');
+    assertFirestoreDocSize(data, 'Transaction');
     await updateDoc(doc(db, `users/${dbUid}/transactions/${id}`), data);
   };
   

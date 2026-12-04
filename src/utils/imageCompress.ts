@@ -153,3 +153,47 @@ export async function processUploadedImage(
     `${label} exceeds the strict ${maxKB}KB limit even after auto-resizing. Please upload a smaller image.`
   );
 }
+
+export function compressCanvasSignature(
+  sourceCanvas: HTMLCanvasElement,
+  maxBytes: number = 100 * 1024,
+  maxWidth: number = 600,
+  maxHeight: number = 240
+): string {
+  const origW = sourceCanvas.width || maxWidth;
+  const origH = sourceCanvas.height || maxHeight;
+  const baseScale = Math.min(1, maxWidth / origW, maxHeight / origH);
+  const scaleSteps = [1, 0.8, 0.65, 0.5];
+  const qualitySteps = [0.88, 0.76, 0.62, 0.48];
+
+  const outCanvas = document.createElement('canvas');
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) {
+    return sourceCanvas.toDataURL('image/png');
+  }
+
+  for (const step of scaleSteps) {
+    const targetW = Math.max(1, Math.round(origW * baseScale * step));
+    const targetH = Math.max(1, Math.round(origH * baseScale * step));
+    outCanvas.width = targetW;
+    outCanvas.height = targetH;
+    outCtx.clearRect(0, 0, targetW, targetH);
+    outCtx.imageSmoothingEnabled = true;
+    outCtx.imageSmoothingQuality = 'high';
+    outCtx.drawImage(sourceCanvas, 0, 0, targetW, targetH);
+
+    const pngUrl = outCanvas.toDataURL('image/png');
+    if (getDataUrlBytes(pngUrl) <= maxBytes) {
+      return pngUrl;
+    }
+
+    for (const q of qualitySteps) {
+      const webpUrl = outCanvas.toDataURL('image/webp', q);
+      if (webpUrl.startsWith('data:image/webp') && getDataUrlBytes(webpUrl) <= maxBytes) {
+        return webpUrl;
+      }
+    }
+  }
+
+  return outCanvas.toDataURL('image/webp', 0.42);
+}
