@@ -99,3 +99,16 @@ export function syncInvoicesCacheSafe(list: any[]): void {
     }
   }
 }
+
+const sessionInvoicesCache = new Map<string, any[]>();
+
+export function getSessionInvoicesCache(uid: string | null | undefined): any[] | null {
+  if (!uid) return null;
+  const cached = sessionInvoicesCache.get(uid);
+  return cached ? [...cached] : null;
+}
+
+export function setSessionInvoicesCache(uid: string | null | undefined, list: any[]): void {
+  if (!uid || !Array.isArray(list)) return;
+  sessionInvoicesCache.set(uid, [...list]);
+}

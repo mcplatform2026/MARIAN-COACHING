@@ -247,14 +247,14 @@ export function AgreementStudio({ onCancel, onCreate, brandColor, templates, ini
   const handleLogoFile = async (file: File) => {
     try {
       const compressed = await processUploadedImage(file, {
-        maxBytes: 100 * 1024,
+        maxBytes: 50 * 1024,
         maxWidth: 700,
         maxHeight: 350,
         label: "Logo",
       });
       setLogoImage(compressed);
     } catch (err: any) {
-      alert(err?.message || "Logo is too large. Maximum allowed size is 100KB.");
+      alert(err?.message || "Logo is too large. Maximum allowed size is 50KB.");
     }
   };
 
@@ -416,7 +416,12 @@ export function AgreementStudio({ onCancel, onCreate, brandColor, templates, ini
               }`}
               onDragEnter={handleDrag} onDragLeave={handleDrag} onDragOver={handleDrag} onDrop={handleDrop}
             >
-              <input type="file" id="logoUpload" className="hidden" accept="image/*" onChange={(e) => e.target.files && handleLogoFile(e.target.files[0])} />
+              <input type="file" id="logoUpload" className="hidden" accept="image/*" onChange={(e) => {
+                if (e.target.files?.[0]) {
+                  handleLogoFile(e.target.files[0]);
+                }
+                e.target.value = '';
+              }} />
               <label htmlFor="logoUpload" className="cursor-pointer w-full flex flex-col items-center gap-2">
                 {!logoImage && <Upload className="w-6 h-6 text-neutral-400" />}
                 <p className="text-xs font-bold text-neutral-600 uppercase tracking-wider">{logoImage ? "Change Logo" : "Drop logo here or click"}</p>

@@ -151,6 +151,12 @@ export function Sessions() {
     loadSettings();
   }, [user]);
 
+  const CALENDAR_SYNC_LIMIT = 15;
+  const CALENDAR_AUTO_SYNC_COOLDOWN_MS = 4 * 60 * 1000;
+
+  const getSyncCooldownKey = (provider: string) =>
+    `calendar_last_auto_sync_${dbUid || user?.uid || 'anon'}_${provider}`;
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     if (!user) {
       alert("You must be logged in to save settings.");
@@ -168,6 +174,9 @@ export function Sessions() {
       assertFirestoreDocSize(data, "Calendar settings");
       const settingsDocRef = doc(db, `users/${dbUid || user.uid}/calendar_settings`, "config");
       await setDoc(settingsDocRef, data);
+      try {
+        localStorage.removeItem(getSyncCooldownKey(calendarProvider));
+      } catch {}
       setSavedSettings(data);
       setShowCalendarSettings(false);
       setHasSyncedOnInit(false); // Trigger automatic sync with the new credentials
@@ -184,6 +193,10 @@ export function Sessions() {
       try {
         const settingsDocRef = doc(db, `users/${dbUid || user.uid}/calendar_settings`, "config");
         await setDoc(settingsDocRef, {});
+        try {
+          localStorage.removeItem(getSyncCooldownKey('calendly'));
+          localStorage.removeItem(getSyncCooldownKey('calcom'));
+        } catch {}
         setSavedSettings(null);
         setPublicUrl("");
         setApiKey("");
@@ -201,36 +214,63 @@ export function Sessions() {
 
   const saveSyncedEventsToFirestore = async (events: any[]) => {
     if (!user) return;
+    const sessionById = new Map(sessions.map((s) => [s.id, s]));
+
     for (const evt of events) {
       try {
         const sessionDocRef = doc(db, `users/${dbUid || user.uid}/sessions`, evt.id);
-        const existingDoc = await getDoc(sessionDocRef);
-        let existingRate = 0;
-        let existingNotes = evt.notes || "";
-        
-        if (existingDoc.exists()) {
-          const existingData = existingDoc.data();
-          if (existingData.rate !== undefined) {
-            existingRate = existingData.rate;
-          }
-          if (existingData.notes !== undefined) {
-            existingNotes = existingData.notes;
+        let existingData: any = sessionById.get(evt.id);
+
+        // Only fall back to getDoc if sessions listener hasn't populated this record in memory
+        if (!existingData && loadingSessions) {
+          const existingDoc = await getDoc(sessionDocRef);
+          if (existingDoc.exists()) {
+            existingData = existingDoc.data();
           }
         }
 
-        const syncedSessionPayload = {
+        const existingRate = existingData?.rate !== undefined ? existingData.rate : 0;
+        const existingNotes = existingData?.notes !== undefined ? existingData.notes : (evt.notes || "");
+        const nextClientName = evt.clientName || existingData?.clientName || 'Calendar Client';
+        const nextClientEmail = evt.clientEmail || existingData?.clientEmail || '';
+        const nextTitle = evt.title || existingData?.title || 'Consultation Session';
+        const nextDate = evt.date;
+        const nextTime = evt.time || '';
+        const nextStatus = evt.status;
+        const nextSource = evt.source;
+
+        // Skip Firestore write completely when nothing actually changed
+        if (
+          existingData &&
+          existingData.clientId === "external" &&
+          (existingData.clientName || '') === nextClientName &&
+          (existingData.clientEmail || '') === nextClientEmail &&
+          (existingData.title || '') === nextTitle &&
+          (existingData.date || '') === (nextDate || '') &&
+          (existingData.time || '') === nextTime &&
+          existingData.status === nextStatus &&
+          existingData.source === nextSource &&
+          (existingData.notes || '') === (existingNotes || '') &&
+          (existingData.rate ?? 0) === existingRate
+        ) {
+          continue;
+        }
+
+        const syncedSessionPayload: any = {
           clientId: "external",
-          clientName: evt.clientName || 'Calendar Client',
-          clientEmail: evt.clientEmail || '',
-          title: evt.title || 'Consultation Session',
-          date: evt.date,
-          time: evt.time || '',
+          clientName: nextClientName,
+          clientEmail: nextClientEmail,
+          title: nextTitle,
+          date: nextDate,
+          time: nextTime,
           rate: existingRate,
           notes: existingNotes,
-          status: evt.status,
-          source: evt.source,
-          createdAt: serverTimestamp()
+          status: nextStatus,
+          source: nextSource,
         };
+        if (!existingData) {
+          syncedSessionPayload.createdAt = serverTimestamp();
+        }
         assertFirestoreDocSize(syncedSessionPayload, "Synced session");
         await setDoc(sessionDocRef, syncedSessionPayload, { merge: true });
       } catch (err) {
@@ -239,10 +279,22 @@ export function Sessions() {
     }
   };
 
-  const handleSyncCalendar = async () => {
+  const handleSyncCalendar = async (forceSync: boolean = false) => {
     if (!savedSettings || !savedSettings.apiKey) {
-      alert("Please configure and save your API Key/Token first to sync bookings.");
+      if (forceSync) {
+        alert("Please configure and save your API Key/Token first to sync bookings.");
+      }
       return;
+    }
+
+    const cooldownKey = getSyncCooldownKey(savedSettings.provider);
+    if (!forceSync) {
+      try {
+        const lastAutoSync = Number(Storage.prototype.getItem.call(localStorage, cooldownKey) || 0);
+        if (lastAutoSync && Date.now() - lastAutoSync < CALENDAR_AUTO_SYNC_COOLDOWN_MS) {
+          return;
+        }
+      } catch {}
     }
 
     const fetchWithCheck = async (url: string, options?: RequestInit) => {
@@ -358,7 +410,7 @@ export function Sessions() {
     const fetchCalendlyEventsWithFallback = async (userUri: string): Promise<any> => {
       // 1. Try GET proxy
       try {
-        const res = await fetchWithCheck(`/api/proxy/calendly/events?apiKey=${encodeURIComponent(savedSettings.apiKey)}&user=${encodeURIComponent(userUri)}`);
+        const res = await fetchWithCheck(`/api/proxy/calendly/events?apiKey=${encodeURIComponent(savedSettings.apiKey)}&user=${encodeURIComponent(userUri)}&count=${CALENDAR_SYNC_LIMIT}`);
         if (res.ok) return await res.json();
       } catch (e) { console.warn("Calendly events GET proxy failed, trying next fallback:", e); }
 
@@ -367,7 +419,7 @@ export function Sessions() {
         const res = await fetchWithCheck('/api/proxy/calendly/events', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ apiKey: savedSettings.apiKey, user: userUri })
+          body: JSON.stringify({ apiKey: savedSettings.apiKey, user: userUri, count: CALENDAR_SYNC_LIMIT })
         });
         if (res.ok) return await res.json();
       } catch (e) { console.warn("Calendly events POST proxy failed, trying next fallback:", e); }
@@ -375,7 +427,7 @@ export function Sessions() {
       // 3. Try direct browser-to-API fetch
       try {
         const authHeader = savedSettings.apiKey.startsWith('Bearer ') ? savedSettings.apiKey : `Bearer ${savedSettings.apiKey}`;
-        const res = await fetch(`https://api.calendly.com/scheduled_events?count=20&user=${encodeURIComponent(userUri)}`, {
+        const res = await fetch(`https://api.calendly.com/scheduled_events?count=${CALENDAR_SYNC_LIMIT}&user=${encodeURIComponent(userUri)}`, {
           headers: {
             'Authorization': authHeader,
             'Content-Type': 'application/json'
@@ -441,7 +493,15 @@ export function Sessions() {
           }
         }
         
-        const mapped = bookingsList.map((b: any) => {
+        const latestCalBookings = [...bookingsList]
+          .sort((a: any, b: any) => {
+            const tA = new Date(a?.startTime || a?.start || 0).getTime() || 0;
+            const tB = new Date(b?.startTime || b?.start || 0).getTime() || 0;
+            return tB - tA;
+          })
+          .slice(0, CALENDAR_SYNC_LIMIT);
+
+        const mapped = latestCalBookings.map((b: any) => {
           const rawStart = b.startTime || b.start;
           const rawEnd = b.endTime || b.end;
 
@@ -479,6 +539,7 @@ export function Sessions() {
 
         setSyncedEvents(mapped);
         await saveSyncedEventsToFirestore(mapped);
+        safeLocalStorageSet(cooldownKey, String(Date.now()));
         setLastSynced(new Date().toLocaleTimeString());
       } else {
         const userData = await fetchCalendlyUserWithFallback();
@@ -488,21 +549,41 @@ export function Sessions() {
         const eventsData = await fetchCalendlyEventsWithFallback(userUri);
         const eventsList = eventsData.collection || [];
 
-        const recentEvents = eventsList.slice(0, 10);
+        const recentEvents = eventsList.slice(0, CALENDAR_SYNC_LIMIT);
+        const existingSessionsById = new Map(sessions.map((s) => [s.id, s]));
         
         const eventsWithInvitees = await Promise.all(
           recentEvents.map(async (event: any) => {
+            const eventId = `calendly-${event.uri.split('/').pop()}`;
+            const savedSession = existingSessionsById.get(eventId);
+            if (
+              savedSession &&
+              savedSession.clientName &&
+              savedSession.clientName !== 'Calendly Guest' &&
+              savedSession.clientName !== 'Calendly Client'
+            ) {
+              return {
+                event,
+                invitees: [
+                  {
+                    name: savedSession.clientName,
+                    email: savedSession.clientEmail || '',
+                  },
+                ],
+                savedNotes: savedSession.notes,
+              };
+            }
             try {
               const inviteeData = await fetchCalendlyInviteesWithFallback(event.uri);
-              return { event, invitees: inviteeData.collection || [] };
+              return { event, invitees: inviteeData.collection || [], savedNotes: undefined };
             } catch (e) {
               console.error("Error fetching invitees for event:", event.uri, e);
-              return { event, invitees: [] };
+              return { event, invitees: [], savedNotes: undefined };
             }
           })
         );
 
-        const mapped = eventsWithInvitees.map(({ event, invitees }) => {
+        const mapped = eventsWithInvitees.map(({ event, invitees, savedNotes }) => {
           const startDate = new Date(event.start_time);
           const dateStr = startDate.toISOString().split('T')[0];
           const timeStr = startDate.toTimeString().split(' ')[0].slice(0, 5);
@@ -523,7 +604,10 @@ export function Sessions() {
             clientEmail: mainInvitee.email || '',
             date: dateStr,
             time: timeStr,
-            notes: mainInvitee.questions_and_answers?.map((qa: any) => `${qa.question}: ${qa.answer}`).join(' | ') || '',
+            notes:
+              savedNotes !== undefined
+                ? savedNotes
+                : mainInvitee.questions_and_answers?.map((qa: any) => `${qa.question}: ${qa.answer}`).join(' | ') || '',
             status: st,
             source: 'calendly'
           };
@@ -531,6 +615,7 @@ export function Sessions() {
 
         setSyncedEvents(mapped);
         await saveSyncedEventsToFirestore(mapped);
+        safeLocalStorageSet(cooldownKey, String(Date.now()));
         setLastSynced(new Date().toLocaleTimeString());
       }
     } catch (err: any) {
@@ -558,7 +643,7 @@ export function Sessions() {
         if (authWindow.closed) {
           clearInterval(timer);
           setTimeout(() => {
-            handleSyncCalendar();
+            handleSyncCalendar(true);
           }, 800);
         }
       }, 1000);
@@ -568,7 +653,7 @@ export function Sessions() {
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (event.data === 'handshake_complete') {
-        handleSyncCalendar();
+        handleSyncCalendar(true);
       }
     };
     window.addEventListener('message', handleMessage);
@@ -576,14 +661,14 @@ export function Sessions() {
   }, [savedSettings]);
 
   useEffect(() => {
-    if (savedSettings && savedSettings.method === 'api' && savedSettings.apiKey && !hasSyncedOnInit) {
+    if (savedSettings && savedSettings.method === 'api' && savedSettings.apiKey && !loadingSessions && !hasSyncedOnInit) {
       setHasSyncedOnInit(true);
       const timer = setTimeout(() => {
-        handleSyncCalendar();
+        handleSyncCalendar(false);
       }, 500);
       return () => clearTimeout(timer);
     }
-  }, [savedSettings, hasSyncedOnInit]);
+  }, [savedSettings, hasSyncedOnInit, loadingSessions]);
 
   const handleImportSession = (event: any) => {
     resetForm();
@@ -854,7 +939,7 @@ export function Sessions() {
 
           {savedSettings && savedSettings.method === 'api' && (
             <button
-              onClick={handleSyncCalendar}
+              onClick={() => handleSyncCalendar(true)}
               disabled={syncing}
               className="w-full sm:w-auto px-3.5 py-2.5 border-2 border-black bg-white hover:bg-neutral-100 text-black font-headline font-bold text-xs uppercase tracking-wider transition-all duration-100 flex items-center justify-center gap-2 neu-shadow-sm active:translate-y-0.5 disabled:opacity-50"
             >

@@ -9,7 +9,7 @@ import { DataMigrationModal } from '../components/DataMigrationModal';
 import { Clock, FileText, CheckCircle2, ArrowUpRight, Download, Upload } from 'lucide-react';
 import { formatDateToMMDDYYYY } from '../utils/dateFormat';
 import { AmericanDateInput } from '../components/AmericanDateInput';
-import { safeLocalStorageSet, syncInvoicesCacheSafe } from '../utils/firestoreSize';
+import { safeLocalStorageSet, syncInvoicesCacheSafe, setSessionInvoicesCache } from '../utils/firestoreSize';
 
 const parseDateString = (dateStr: string) => {
   if (!dateStr) return null;
@@ -101,6 +101,7 @@ export function Dashboard() {
             }
           }
           const allInvoices = Array.from(map.values());
+          setSessionInvoicesCache(effectiveUid, allInvoices);
           setUnpaidInvoices(allInvoices.filter((inv) => inv.status !== 'paid'));
         },
         () => {
@@ -126,6 +127,7 @@ export function Dashboard() {
           const parsed = JSON.parse(stored) as any[];
           const updated = parsed.map((inv) => (inv.id === invoiceId ? { ...inv, status: 'paid', updatedAt: Date.now() } : inv));
           syncInvoicesCacheSafe(updated);
+          setSessionInvoicesCache(effectiveUid, updated);
           window.dispatchEvent(new Event('storage'));
         }
       } catch {}

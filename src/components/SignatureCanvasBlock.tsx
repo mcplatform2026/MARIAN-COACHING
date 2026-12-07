@@ -125,7 +125,7 @@ export function SignatureCanvasBlock({ onSignatureReady, label = "Signature", in
 
   const handleDrawEnd = () => {
     if (canvasRef.current && hasDrawn) {
-      const dataUrl = compressCanvasSignature(canvasRef.current, 100 * 1024);
+      const dataUrl = compressCanvasSignature(canvasRef.current, 50 * 1024);
       setFinalSignature(dataUrl);
       onSignatureReady(dataUrl);
     }
@@ -160,7 +160,7 @@ export function SignatureCanvasBlock({ onSignatureReady, label = "Signature", in
       ctx.fillStyle = 'black';
       ctx.fillText(typedName, canvas.width / 2, canvas.height / 2);
       
-      const dataUrl = compressCanvasSignature(canvas, 100 * 1024);
+      const dataUrl = compressCanvasSignature(canvas, 50 * 1024);
       setFinalSignature(dataUrl);
       onSignatureReady(dataUrl);
     }
@@ -172,7 +172,7 @@ export function SignatureCanvasBlock({ onSignatureReady, label = "Signature", in
     if (file) {
       try {
         const dataUrl = await processUploadedImage(file, {
-          maxBytes: 100 * 1024,
+          maxBytes: 50 * 1024,
           maxWidth: 600,
           maxHeight: 240,
           label: "Signature",
@@ -181,7 +181,7 @@ export function SignatureCanvasBlock({ onSignatureReady, label = "Signature", in
         setFinalSignature(dataUrl);
         onSignatureReady(dataUrl);
       } catch (err: any) {
-        alert(err?.message || "Signature is too large. Maximum allowed size is 100KB.");
+        alert(err?.message || "Signature is too large. Maximum allowed size is 50KB.");
       } finally {
         e.target.value = '';
       }

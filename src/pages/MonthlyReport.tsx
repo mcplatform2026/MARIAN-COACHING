@@ -24,6 +24,7 @@ import { jsPDF } from "jspdf";
 import { KeyMetricsSnapshot } from "../components/KeyMetricsSnapshot";
 import { getCurrentDateMMDDYYYY } from "../utils/dateFormat";
 import { generateUniversalPDF } from "../utils/pdfGenerator";
+import { getSessionInvoicesCache, setSessionInvoicesCache } from "../utils/firestoreSize";
 
 const getFormattedCurrentDate = () => {
   return getCurrentDateMMDDYYYY();
@@ -130,15 +131,25 @@ export function MonthlyReport() {
       }
 
       if (effectiveUid) {
-        try {
-          const snap = await getDocs(collection(db, `users/${effectiveUid}/invoices`));
-          snap.forEach((d) => {
-            if (!deletedIds.has(d.id)) {
-              map.set(d.id, { id: d.id, ...d.data() } as SavedInvoice);
+        const sessionCached = getSessionInvoicesCache(effectiveUid);
+        if (sessionCached) {
+          sessionCached.forEach((inv) => {
+            if (inv?.id && !deletedIds.has(inv.id)) {
+              map.set(inv.id, inv as SavedInvoice);
             }
           });
-        } catch (err) {
-          console.warn("Could not fetch cloud invoices for report:", err);
+        } else {
+          try {
+            const snap = await getDocs(collection(db, `users/${effectiveUid}/invoices`));
+            snap.forEach((d) => {
+              if (!deletedIds.has(d.id)) {
+                map.set(d.id, { id: d.id, ...d.data() } as SavedInvoice);
+              }
+            });
+            setSessionInvoicesCache(effectiveUid, Array.from(map.values()));
+          } catch (err) {
+            console.warn("Could not fetch cloud invoices for report:", err);
+          }
         }
       }
 

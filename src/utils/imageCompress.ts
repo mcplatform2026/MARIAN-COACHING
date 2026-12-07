@@ -6,11 +6,11 @@ export interface ImageCompressOptions {
 }
 
 const getDataUrlBytes = (dataUrl: string): number => {
-  const commaIdx = dataUrl.indexOf(',');
-  if (commaIdx === -1) return dataUrl.length;
-  const base64 = dataUrl.slice(commaIdx + 1);
-  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
-  return Math.floor((base64.length * 3) / 4) - padding;
+  if (!dataUrl) return 0;
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(dataUrl).length;
+  }
+  return dataUrl.length;
 };
 
 const readFileAsDataUrl = (file: File): Promise<string> => {
@@ -89,7 +89,7 @@ export async function processUploadedImage(
     throw new Error(`Could not determine ${label.toLowerCase()} dimensions.`);
   }
 
-  // If original file is already under maxBytes and within max dimensions, preserve as-is
+  // If original file Data URL is already under maxBytes and within max dimensions, preserve as-is
   if (file.size <= maxBytes && origW <= maxWidth && origH <= maxHeight) {
     const originalUrl = await readFileAsDataUrl(file);
     if (getDataUrlBytes(originalUrl) <= maxBytes) {
@@ -98,8 +98,8 @@ export async function processUploadedImage(
   }
 
   const baseScale = Math.min(1, maxWidth / origW, maxHeight / origH);
-  const scaleSteps = [1, 0.8, 0.62, 0.48, 0.35];
-  const qualitySteps = [0.9, 0.8, 0.68, 0.55, 0.42];
+  const scaleSteps = [1, 0.8, 0.62, 0.48, 0.35, 0.25];
+  const qualitySteps = [0.9, 0.8, 0.68, 0.55, 0.42, 0.34];
 
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
@@ -111,7 +111,7 @@ export async function processUploadedImage(
     const targetW = Math.max(1, Math.round(origW * baseScale * step));
     const targetH = Math.max(1, Math.round(origH * baseScale * step));
 
-    if (step < 1 && targetW < 120 && targetH < 60) {
+    if (step < 1 && targetW < 100 && targetH < 50) {
       break;
     }
 
@@ -156,15 +156,15 @@ export async function processUploadedImage(
 
 export function compressCanvasSignature(
   sourceCanvas: HTMLCanvasElement,
-  maxBytes: number = 100 * 1024,
+  maxBytes: number = 50 * 1024,
   maxWidth: number = 600,
   maxHeight: number = 240
 ): string {
   const origW = sourceCanvas.width || maxWidth;
   const origH = sourceCanvas.height || maxHeight;
   const baseScale = Math.min(1, maxWidth / origW, maxHeight / origH);
-  const scaleSteps = [1, 0.8, 0.65, 0.5];
-  const qualitySteps = [0.88, 0.76, 0.62, 0.48];
+  const scaleSteps = [1, 0.8, 0.65, 0.5, 0.38];
+  const qualitySteps = [0.88, 0.76, 0.62, 0.48, 0.35];
 
   const outCanvas = document.createElement('canvas');
   const outCtx = outCanvas.getContext('2d');
@@ -195,5 +195,21 @@ export function compressCanvasSignature(
     }
   }
 
-  return outCanvas.toDataURL('image/webp', 0.42);
+  const webpFallback = outCanvas.toDataURL('image/webp', 0.32);
+  if (webpFallback.startsWith('data:image/webp') && getDataUrlBytes(webpFallback) <= maxBytes) {
+    return webpFallback;
+  }
+
+  // Opaque white-background JPEG fallback for browsers without WebP encoding if still oversized
+  outCtx.globalCompositeOperation = 'destination-over';
+  outCtx.fillStyle = '#ffffff';
+  outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+  outCtx.globalCompositeOperation = 'source-over';
+  for (const q of [0.5, 0.38, 0.28]) {
+    const jpegFallback = outCanvas.toDataURL('image/jpeg', q);
+    if (getDataUrlBytes(jpegFallback) <= maxBytes) {
+      return jpegFallback;
+    }
+  }
+  return outCanvas.toDataURL('image/jpeg', 0.22);
 }

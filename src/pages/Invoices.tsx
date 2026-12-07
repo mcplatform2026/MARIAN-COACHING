@@ -42,7 +42,7 @@ import { useAuth } from "../components/AuthProvider";
 import { formatDateToMMDDYYYY } from "../utils/dateFormat";
 import { AmericanDateInput } from "../components/AmericanDateInput";
 import { processUploadedImage } from "../utils/imageCompress";
-import { assertFirestoreDocSize } from "../utils/firestoreSize";
+import { assertFirestoreDocSize, setSessionInvoicesCache } from "../utils/firestoreSize";
 
 interface InvoiceItem {
   id: string;
@@ -232,6 +232,7 @@ export function Invoices() {
   };
 
   const syncInvoicesToLocalStorage = (list: SavedInvoice[]) => {
+    setSessionInvoicesCache(effectiveUid, list);
     try {
       const stripped = list.map((inv: any) => {
         const { _compactCache, ...rest } = inv;
@@ -1146,14 +1147,14 @@ export function Invoices() {
     if (file && file.type.startsWith("image/")) {
       try {
         const compressed = await processUploadedImage(file, {
-          maxBytes: 100 * 1024,
+          maxBytes: 50 * 1024,
           maxWidth: 700,
           maxHeight: 350,
           label: "Logo",
         });
         setLogoImage(compressed);
       } catch (err: any) {
-        alert(err?.message || "Logo is too large. Maximum allowed size is 100KB.");
+        alert(err?.message || "Logo is too large. Maximum allowed size is 50KB.");
       }
     }
   };
@@ -1162,14 +1163,14 @@ export function Invoices() {
     if (file && file.type.startsWith("image/")) {
       try {
         const compressed = await processUploadedImage(file, {
-          maxBytes: 100 * 1024,
+          maxBytes: 50 * 1024,
           maxWidth: 600,
           maxHeight: 240,
           label: "Signature",
         });
         setSignatureImage(compressed);
       } catch (err: any) {
-        alert(err?.message || "Signature is too large. Maximum allowed size is 100KB.");
+        alert(err?.message || "Signature is too large. Maximum allowed size is 50KB.");
       }
     }
   };
@@ -1548,7 +1549,12 @@ export function Invoices() {
                   <input 
                     type="file" 
                     ref={fileInputRef} 
-                    onChange={(e) => e.target.files && handleLogoUpload(e.target.files[0])}
+                    onChange={(e) => {
+                      if (e.target.files?.[0]) {
+                        handleLogoUpload(e.target.files[0]);
+                      }
+                      e.target.value = '';
+                    }}
                     className="hidden" 
                     accept="image/*"
                   />
@@ -1866,7 +1872,12 @@ export function Invoices() {
                   <input 
                     type="file" 
                     ref={signatureFileInputRef} 
-                    onChange={(e) => e.target.files && handleSignatureUpload(e.target.files[0])}
+                    onChange={(e) => {
+                      if (e.target.files?.[0]) {
+                        handleSignatureUpload(e.target.files[0]);
+                      }
+                      e.target.value = '';
+                    }}
                     className="hidden" 
                     accept="image/*"
                   />

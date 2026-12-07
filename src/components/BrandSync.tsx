@@ -12,14 +12,17 @@ export function BrandSync() {
   const lastDbColor = useRef<string | null>(null);
   const lastInvoiceLogoData = useRef<string | null>(null);
   const lastAgreementLogo = useRef<string | null>(null);
+  const hasLoadedSnapshot = useRef(false);
 
   useEffect(() => {
     if (!user) return;
 
+    hasLoadedSnapshot.current = false;
     const userDocRef = doc(db, "users", user.uid);
 
     // 1. Listen for Firestore changes (Incoming updates from cloud/other devices)
     const unsubscribe = onSnapshot(userDocRef, (snapshot) => {
+      hasLoadedSnapshot.current = true;
       const data = snapshot.exists() ? snapshot.data() : {};
       
       const dbName = data.brandName;
@@ -106,6 +109,7 @@ export function BrandSync() {
         clearTimeout(syncTimeout);
       }
       syncTimeout = setTimeout(async () => {
+        if (!hasLoadedSnapshot.current) return;
         const localName = localStorage.getItem("brandName") || "LOREM IPSUM";
         const localColor = localStorage.getItem("brandColor") || "#6933ff";
         const localInvoiceLogoData = localStorage.getItem("invoiceLogoData");
@@ -144,9 +148,6 @@ export function BrandSync() {
     window.addEventListener("brandColorChange", syncLocalToFirestore);
     window.addEventListener("invoiceLogoChange", syncLocalToFirestore);
     window.addEventListener("agreementLogoChange", syncLocalToFirestore);
-
-    // Run initial sync check immediately
-    syncLocalToFirestore();
 
     return () => {
       unsubscribe();

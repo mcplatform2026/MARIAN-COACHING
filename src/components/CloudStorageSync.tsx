@@ -23,7 +23,7 @@ const isExcludedPrefKey = (key: string): boolean => {
   if (key.startsWith('firebase:')) return true;
   if (EXCLUDED_PREF_KEYS.has(key)) return true;
   if (/^agreement_.*_status$/.test(key)) return true;
-  if (key.startsWith('temp_') || key.startsWith('cache_')) return true;
+  if (key.startsWith('temp_') || key.startsWith('cache_') || key.startsWith('calendar_last_auto_sync_')) return true;
   return false;
 };
 
@@ -257,6 +257,30 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
     const originalSetItem = localStorage.setItem;
     const originalRemoveItem = localStorage.removeItem;
 
+    const pendingWrites = new Map<string, any>();
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const flushPendingWrites = () => {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (pendingWrites.size === 0) return;
+      const batch: Record<string, any> = {};
+      pendingWrites.forEach((val, k) => {
+        batch[k] = val;
+      });
+      pendingWrites.clear();
+      setDoc(doc(db, `users/${dbUid}/preferences/default`), batch, { merge: true }).catch((err) =>
+        console.error('Cloud preference batch sync failed', err)
+      );
+    };
+
+    const scheduleFlush = () => {
+      if (flushTimer) clearTimeout(flushTimer);
+      flushTimer = setTimeout(flushPendingWrites, 800);
+    };
+
     localStorage.setItem = function (key, value) {
       try {
         originalSetItem.apply(this, arguments as any);
@@ -265,6 +289,9 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
       }
 
       if (typeof key === 'string' && !isExcludedPrefKey(key)) {
+        if (currentCloudPrefsRef.current[key] === value) {
+          return;
+        }
         const projected = { ...currentCloudPrefsRef.current, [key]: value };
         const bytes = estimateFirestoreDocBytes(projected);
         if (bytes > MAX_FIRESTORE_DOC_BYTES) {
@@ -274,9 +301,8 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
           return;
         }
         currentCloudPrefsRef.current = projected;
-        setDoc(doc(db, `users/${dbUid}/preferences/default`), { [key]: value }, { merge: true }).catch((err) =>
-          console.error('Cloud setItem sync failed', err)
-        );
+        pendingWrites.set(key, value);
+        scheduleFlush();
       }
     };
 
@@ -285,16 +311,19 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
         originalRemoveItem.apply(this, arguments as any);
       } catch {}
       if (typeof key === 'string' && !isExcludedPrefKey(key)) {
+        if (!(key in currentCloudPrefsRef.current) && !pendingWrites.has(key)) {
+          return;
+        }
         const next = { ...currentCloudPrefsRef.current };
         delete next[key];
         currentCloudPrefsRef.current = next;
-        setDoc(doc(db, `users/${dbUid}/preferences/default`), { [key]: deleteField() }, { merge: true }).catch((err) =>
-          console.error('Cloud removeItem sync failed', err)
-        );
+        pendingWrites.set(key, deleteField());
+        scheduleFlush();
       }
     };
 
     return () => {
+      flushPendingWrites();
       localStorage.setItem = originalSetItem;
       localStorage.removeItem = originalRemoveItem;
     };

@@ -8,7 +8,7 @@ import { db } from "../lib/firebase";
 import { Pencil, Trash2, FileText, ExternalLink, Link, Plus, Upload, Download, Undo2 } from "lucide-react";
 import { formatDateToMMDDYYYY } from "../utils/dateFormat";
 import { AmericanDateInput } from "../components/AmericanDateInput";
-import { safeLocalStorageSet } from "../utils/firestoreSize";
+import { safeLocalStorageSet, getSessionInvoicesCache, setSessionInvoicesCache } from "../utils/firestoreSize";
 
 export function Clients() {
   const { user, dbUid } = useAuth();
@@ -82,15 +82,25 @@ export function Clients() {
       }
 
       if (effectiveUid) {
-        try {
-          const snap = await getDocs(collection(db, `users/${effectiveUid}/invoices`));
-          snap.forEach((d) => {
-            if (!deletedIds.has(d.id)) {
-              map.set(d.id, { id: d.id, ...d.data() });
+        const sessionCached = getSessionInvoicesCache(effectiveUid);
+        if (sessionCached) {
+          sessionCached.forEach((inv) => {
+            if (inv?.id && !deletedIds.has(inv.id)) {
+              map.set(inv.id, inv);
             }
           });
-        } catch (err) {
-          console.warn("Could not fetch cloud invoices for clients page:", err);
+        } else {
+          try {
+            const snap = await getDocs(collection(db, `users/${effectiveUid}/invoices`));
+            snap.forEach((d) => {
+              if (!deletedIds.has(d.id)) {
+                map.set(d.id, { id: d.id, ...d.data() });
+              }
+            });
+            setSessionInvoicesCache(effectiveUid, Array.from(map.values()));
+          } catch (err) {
+            console.warn("Could not fetch cloud invoices for clients page:", err);
+          }
         }
       }
 
@@ -100,6 +110,15 @@ export function Clients() {
     };
     loadPastInvoices();
     return () => { active = false; };
+  }, [effectiveUid]);
+
+  // Refresh in-memory invoice dropdown when opening modal without extra Firestore reads
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const sessionCached = getSessionInvoicesCache(effectiveUid);
+    if (sessionCached && sessionCached.length > 0) {
+      setPastInvoices(sessionCached);
+    }
   }, [isModalOpen, effectiveUid]);
 
   // Exact Requested State Sequence
