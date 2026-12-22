@@ -143,17 +143,20 @@ export function AgreementStudio({ onCancel, onCreate, brandColor, templates, ini
   
   // Note: logoImage is too big for standard localStorage sometimes, but we can try if it's a small data URL.
   // Actually, we'll skip logoImage for now to prevent quota errors, or we can try it.
-  const [logoImage, setLogoImage] = useState<string | null>(() => localStorage.getItem('agreementLogo') || null);
+  const [logoImage, setLogoImage] = useState<string | null>(() =>
+    initialData?.id ? (initialData.logoImage ?? null) : (localStorage.getItem('agreementLogo') || null)
+  );
   const [dragActive, setDragActive] = useState(false);
 
   useEffect(() => {
+    if (initialData?.id) return;
     const handleSync = () => {
       const data = localStorage.getItem('agreementLogo');
-      if (data !== null) setLogoImage(data);
+      setLogoImage(data || null);
     };
     window.addEventListener("agreementLogoChange", handleSync);
     return () => window.removeEventListener("agreementLogoChange", handleSync);
-  }, []);
+  }, [initialData?.id]);
 
   useEffect(() => {
     if (isThemeLocked) {
@@ -173,24 +176,43 @@ export function AgreementStudio({ onCancel, onCreate, brandColor, templates, ini
   const [generating, setGenerating] = useState(false);
   const pdfRef = useRef<HTMLDivElement>(null);
   const [previewScale, setPreviewScale] = useState(1);
+  const [sheetHeight, setSheetHeight] = useState(1123);
   const previewContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const updateScale = () => {
-      if (previewContainerRef.current) {
-        const containerWidth = previewContainerRef.current.clientWidth - 32; // p-4 is 16px each side = 32px
-        if (containerWidth < 794) {
-          setPreviewScale(containerWidth / 794);
+      const container = previewContainerRef.current;
+      const sheet = pdfRef.current;
+      if (container) {
+        const styles = window.getComputedStyle(container);
+        const padX = (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0);
+        const available = container.clientWidth - padX;
+        if (available > 0 && available < 794) {
+          setPreviewScale(available / 794);
         } else {
           setPreviewScale(1);
         }
       }
+      if (sheet) {
+        setSheetHeight(sheet.offsetHeight || 1123);
+      }
     };
-    
+
     updateScale();
+    const raf = requestAnimationFrame(updateScale);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateScale);
+      if (previewContainerRef.current) observer.observe(previewContainerRef.current);
+      if (pdfRef.current) observer.observe(pdfRef.current);
+    }
     window.addEventListener('resize', updateScale);
-    return () => window.removeEventListener('resize', updateScale);
-  }, []);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
+      window.removeEventListener('resize', updateScale);
+    };
+  }, [formData.projectDetails, logoImage, providerSig]);
 
 
   const editor = useEditor({
@@ -435,7 +457,22 @@ export function AgreementStudio({ onCancel, onCreate, brandColor, templates, ini
                     </div>
                   </div>
                   
-                  <button onClick={(e) => { e.preventDefault(); setLogoImage(null); }} className="text-[10px] text-red-600 font-bold uppercase hover:underline mt-1">Remove Logo</button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setLogoImage(null);
+                      if (!initialData?.id) {
+                        try {
+                          localStorage.removeItem('agreementLogo');
+                        } catch {}
+                        window.dispatchEvent(new Event("agreementLogoChange"));
+                      }
+                    }}
+                    className="text-[10px] text-red-600 font-bold uppercase hover:underline mt-1"
+                  >
+                    Remove Logo
+                  </button>
                 </div>
               )}
             </div>
@@ -619,9 +656,19 @@ export function AgreementStudio({ onCancel, onCreate, brandColor, templates, ini
             <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-500">Live Preview</span>
           </div>
         </div>
-        <div ref={previewContainerRef} className="flex-1 overflow-y-auto overflow-x-hidden p-4 flex justify-center relative" style={{ backgroundColor: "#F0F3F6" }}>
-          <div style={{ transform: `scale(${previewScale})`, transformOrigin: "top center", width: "794px", display: "flex", flexDirection: "column", marginBottom: `-${(1 - previewScale) * (pdfRef.current?.offsetHeight || 1123)}px` }}>
-            <div ref={pdfRef} className="bg-white shadow-xl shrink-0 p-8 sm:p-12 md:p-14" style={{ width: '794px', minHeight: '1123px', position: 'relative' }}>
+        <div ref={previewContainerRef} className="flex-1 overflow-y-auto overflow-x-hidden p-2 sm:p-4 flex justify-center relative" style={{ backgroundColor: "#F0F3F6" }}>
+          <div
+            style={
+              previewScale < 1
+                ? {
+                    width: `${Math.round(794 * previewScale)}px`,
+                    height: `${Math.round(sheetHeight * previewScale)}px`,
+                    flexShrink: 0,
+                  }
+                : { width: "794px", display: "flex", flexDirection: "column" }
+            }
+          >
+            <div ref={pdfRef} className="bg-white shadow-xl shrink-0 p-8 sm:p-12 md:p-14" style={{ ...(previewScale < 1 ? { transform: `scale(${previewScale})`, transformOrigin: "top left" } : {}), width: '794px', minHeight: '1123px', position: 'relative' }}>
               {/* Header Block */}
               <div className="flex flex-row justify-between items-start pb-6 border-b-2 border-neutral-900 mb-6 gap-6 header-block">
                 <div>

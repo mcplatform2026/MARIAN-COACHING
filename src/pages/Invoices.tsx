@@ -1289,6 +1289,48 @@ export function Invoices() {
     }
   }, [location.search]);
 
+  const previewContainerRef = useRef<HTMLDivElement>(null);
+  const previewSheetRef = useRef<HTMLDivElement>(null);
+  const [previewScale, setPreviewScale] = useState(1);
+  const [previewHeight, setPreviewHeight] = useState(848);
+
+  useEffect(() => {
+    const updatePreviewScale = () => {
+      const container = previewContainerRef.current;
+      const sheet = previewSheetRef.current;
+      if (container) {
+        const isMobileViewport = window.innerWidth < 768;
+        const styles = window.getComputedStyle(container);
+        const padX = (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0);
+        const available = container.clientWidth - padX;
+        if (isMobileViewport && available > 0 && available < 600) {
+          setPreviewScale(available / 600);
+        } else {
+          setPreviewScale(1);
+        }
+      }
+      if (sheet) {
+        setPreviewHeight(sheet.offsetHeight || 848);
+      }
+    };
+
+    updatePreviewScale();
+    const raf = requestAnimationFrame(updatePreviewScale);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(updatePreviewScale);
+      if (previewContainerRef.current) observer.observe(previewContainerRef.current);
+      if (previewSheetRef.current) observer.observe(previewSheetRef.current);
+    }
+    window.addEventListener("resize", updatePreviewScale);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
+      window.removeEventListener("resize", updatePreviewScale);
+    };
+  }, [activeTab, items.length, logoImage, signatureImage, exactTerms, paymentDetails]);
+
   return (
     <main className="flex-1 p-4 md:p-6 overflow-x-hidden overflow-y-auto h-full w-full text-black">
       {/* Page Header */}
@@ -1640,7 +1682,7 @@ export function Invoices() {
             <div className="grid grid-cols-2 gap-3 hover:bg-neutral-50/40 p-1">
               <div>
                 <label className="block text-[10px] font-headline font-bold uppercase tracking-wide text-neutral-600 mb-1">
-                  Invoice Date (MM/DD/YYYY)
+                  Invoice Date
                 </label>
                 <AmericanDateInput
                   value={invoiceDate}
@@ -1971,13 +2013,30 @@ export function Invoices() {
 
 
           {/* Invoice Document Canvas Paper Outer Container */}
-          <div className="w-full overflow-x-auto p-2 bg-surface-container-low border-2 border-black/10 rounded-lg flex sm:justify-center items-start py-6">
-            
+          <div
+            ref={previewContainerRef}
+            className={`w-full p-2 bg-surface-container-low border-2 border-black/10 rounded-lg flex justify-center items-start py-4 sm:py-6 ${previewScale < 1 ? "overflow-x-hidden" : "overflow-x-auto"}`}
+          >
+            <div
+              style={
+                previewScale < 1
+                  ? {
+                      width: `${Math.round(600 * previewScale)}px`,
+                      height: `${Math.round(previewHeight * previewScale)}px`,
+                      flexShrink: 0,
+                    }
+                  : undefined
+              }
+            >
             {/* The sheet element captured inside screenshot/pdf */}
             <div 
+              ref={previewSheetRef}
               id="invoice-capture-area"
               className="px-8 pt-8 pb-8 shadow-lg border-2 w-[600px] min-h-[848px] shrink-0 flex flex-col justify-between transition-colors duration-150 relative overflow-hidden"
               style={{ 
+                ...(previewScale < 1
+                  ? { transform: `scale(${previewScale})`, transformOrigin: "top left" }
+                  : {}),
                 borderColor: (themes[invoiceTheme] || themes.white).border,
                 backgroundColor: (themes[invoiceTheme] || themes.white).bg,
                 color: (themes[invoiceTheme] || themes.white).text,
@@ -2262,6 +2321,7 @@ export function Invoices() {
 
                 </div>
 
+            </div>
             </div>
 
           </div>

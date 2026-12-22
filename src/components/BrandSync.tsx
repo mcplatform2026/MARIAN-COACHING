@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { doc, onSnapshot, setDoc } from "firebase/firestore";
+import { doc, onSnapshot, setDoc, deleteField } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { useAuth } from "./AuthProvider";
 import { assertFirestoreDocSize, safeLocalStorageSet } from "../utils/firestoreSize";
@@ -84,10 +84,20 @@ export function BrandSync() {
           window.dispatchEvent(new Event("agreementLogoChange"));
         }
         lastAgreementLogo.current = dbAgreementLogo;
+      } else if (lastAgreementLogo.current) {
+        if (localAgreementLogo === lastAgreementLogo.current) {
+          try {
+            localStorage.removeItem("agreementLogo");
+          } catch {}
+          window.dispatchEvent(new Event("agreementLogoChange"));
+        }
+        lastAgreementLogo.current = null;
       } else if (localAgreementLogo) {
         writeData.agreementLogo = localAgreementLogo;
         lastAgreementLogo.current = localAgreementLogo;
         needsWrite = true;
+      } else {
+        lastAgreementLogo.current = null;
       }
 
       if (needsWrite) {
@@ -132,7 +142,11 @@ export function BrandSync() {
             brandColor: localColor,
           };
           if (localInvoiceLogoData) updatePayload.invoiceLogoData = localInvoiceLogoData;
-          if (localAgreementLogo) updatePayload.agreementLogo = localAgreementLogo;
+          if (localAgreementLogo) {
+            updatePayload.agreementLogo = localAgreementLogo;
+          } else {
+            updatePayload.agreementLogo = deleteField();
+          }
 
           try {
             assertFirestoreDocSize(updatePayload, "Brand settings");

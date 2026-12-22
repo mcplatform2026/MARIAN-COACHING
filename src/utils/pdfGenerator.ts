@@ -78,6 +78,7 @@ export async function generateUniversalPDF({
     },
     onclone: (clonedDoc: Document, clonedEl: HTMLElement) => {
       // Reset any CSS transforms (e.g., zoom/scale preview containers) on the element and its ancestors
+      clonedEl.classList.add("pdf-clone");
       clonedEl.style.transform = "none";
       clonedEl.style.margin = "0 auto";
       clonedEl.style.boxShadow = "none";
@@ -106,11 +107,16 @@ export async function generateUniversalPDF({
         clonedEl.style.color = textColor;
       }
 
-      // Reset transform on all parent elements in the cloned DOM tree
+      // Reset transform and scaled mobile wrapper bounds on all parent elements in the cloned DOM tree
       let parent = clonedEl.parentElement;
       while (parent && parent !== clonedDoc.body) {
         parent.style.transform = "none";
         parent.style.overflow = "visible";
+        parent.style.width = "auto";
+        parent.style.minWidth = "0";
+        parent.style.maxWidth = "none";
+        parent.style.height = "auto";
+        parent.style.margin = "0";
         parent = parent.parentElement;
       }
 

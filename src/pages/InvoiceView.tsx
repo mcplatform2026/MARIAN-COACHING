@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
 import html2canvas from "html2canvas-pro";
 import { jsPDF } from "jspdf";
@@ -57,6 +57,46 @@ export function InvoiceView() {
   const [notFound, setNotFound] = useState(false);
   const [invoice, setInvoice] = useState<any>(null);
   const [downloading, setDownloading] = useState(false);
+  const previewContainerRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const [previewScale, setPreviewScale] = useState(1);
+  const [sheetHeight, setSheetHeight] = useState(848);
+
+  useEffect(() => {
+    const updateScale = () => {
+      const container = previewContainerRef.current;
+      const sheet = sheetRef.current;
+      if (container) {
+        const styles = window.getComputedStyle(container);
+        const padX = (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0);
+        const available = container.clientWidth - padX;
+        if (available > 0 && available < 600) {
+          setPreviewScale(available / 600);
+        } else {
+          setPreviewScale(1);
+        }
+      }
+      if (sheet) {
+        setSheetHeight(sheet.offsetHeight || 848);
+      }
+    };
+
+    updateScale();
+    const raf = requestAnimationFrame(updateScale);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(updateScale);
+      if (previewContainerRef.current) observer.observe(previewContainerRef.current);
+      if (sheetRef.current) observer.observe(sheetRef.current);
+    }
+    window.addEventListener("resize", updateScale);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
+      window.removeEventListener("resize", updateScale);
+    };
+  }, [loading, invoice]);
 
   useEffect(() => {
     const fetchInvoice = async () => {
@@ -202,14 +242,14 @@ export function InvoiceView() {
     <div className="min-h-screen bg-white font-body flex flex-col items-center">
       
       {/* Top Action Bar */}
-      <div className="w-full bg-white border-b border-neutral-200 p-4 sticky top-0 z-50 shadow-sm flex items-center justify-between lg:px-12">
-        <div className="font-headline font-black text-sm uppercase tracking-widest flex items-center gap-2">
+      <div className="w-full bg-white border-b border-neutral-200 p-3 sm:p-4 sticky top-0 z-50 shadow-sm flex items-center justify-between gap-2 lg:px-12">
+        <div className="font-headline font-black text-xs sm:text-sm uppercase tracking-widest flex items-center gap-2 truncate min-w-0">
           {logoImage ? "INVOICE DOCUMENT" : (brandNamePart1?.toUpperCase() === "LOREM" ? "INVOICE DOCUMENT" : <>{brandNamePart1} <span className="text-neutral-400">{brandNamePart2}</span></>)}
         </div>
         <button 
           onClick={handleDownloadPDF}
           disabled={downloading}
-          className="px-4 py-2 bg-black text-white font-headline font-bold text-xs uppercase tracking-widest border-2 border-black flex items-center gap-2 hover:bg-neutral-800 transition-colors disabled:opacity-50"
+          className="px-3 sm:px-4 py-2 bg-black text-white font-headline font-bold text-[11px] sm:text-xs uppercase tracking-widest border-2 border-black flex items-center gap-2 hover:bg-neutral-800 transition-colors disabled:opacity-50 shrink-0"
         >
           {downloading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
           {downloading ? "Generating..." : "Download PDF"}
@@ -217,13 +257,30 @@ export function InvoiceView() {
       </div>
 
       {/* Invoice Document Canvas Paper Outer Container */}
-      <div className="w-full max-w-[850px] p-2 md:p-8 overflow-x-auto mx-auto flex-1 flex sm:justify-center items-start py-6">
-        
+      <div
+        ref={previewContainerRef}
+        className={`w-full max-w-[850px] px-2.5 py-4 sm:p-6 md:p-8 mx-auto flex-1 flex justify-center items-start ${previewScale < 1 ? "overflow-x-hidden" : "overflow-x-auto"}`}
+      >
+        <div
+          style={
+            previewScale < 1
+              ? {
+                  width: `${Math.round(600 * previewScale)}px`,
+                  height: `${Math.round(sheetHeight * previewScale)}px`,
+                  flexShrink: 0,
+                }
+              : undefined
+          }
+        >
         {/* The sheet element captured inside screenshot/pdf - Exact 1:1 Studio Preview */}
         <div 
+          ref={sheetRef}
           id="invoice-capture-area"
           className="px-8 pt-8 pb-8 shadow-lg border-2 w-[600px] min-h-[848px] shrink-0 flex flex-col justify-between transition-colors duration-150 relative overflow-hidden"
           style={{ 
+            ...(previewScale < 1
+              ? { transform: `scale(${previewScale})`, transformOrigin: "top left" }
+              : {}),
             borderColor: (themes[invoiceTheme] || themes.white).border,
             backgroundColor: (themes[invoiceTheme] || themes.white).bg,
             color: (themes[invoiceTheme] || themes.white).text,
@@ -291,7 +348,7 @@ export function InvoiceView() {
             <div className="grid grid-cols-2 pt-6 pb-6" style={{ fontSize: "18px" }}>
               
               {/* Left Column: Billed To / Recipient */}
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0">
                 <p className="font-headline font-bold tracking-widest uppercase" style={{ color: "#737373", fontSize: "11px" }}>
                   BILLED TO:
                 </p>
@@ -508,6 +565,7 @@ export function InvoiceView() {
 
           </div>
 
+        </div>
         </div>
       </div>
     </div>

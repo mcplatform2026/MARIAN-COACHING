@@ -32,23 +32,42 @@ export function DocumentView() {
   
   const pdfRef = useRef<HTMLDivElement>(null);
   const [previewScale, setPreviewScale] = useState(1);
+  const [sheetHeight, setSheetHeight] = useState(1123);
   const previewContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const updateScale = () => {
-      if (previewContainerRef.current) {
-        const containerWidth = previewContainerRef.current.clientWidth - 32; // 16px padding each side
-        if (containerWidth < 794) {
-          setPreviewScale(containerWidth / 794);
+      const container = previewContainerRef.current;
+      const sheet = pdfRef.current;
+      if (container) {
+        const styles = window.getComputedStyle(container);
+        const padX = (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0);
+        const available = container.clientWidth - padX;
+        if (available > 0 && available < 794) {
+          setPreviewScale(available / 794);
         } else {
           setPreviewScale(1);
         }
       }
+      if (sheet) {
+        setSheetHeight(sheet.offsetHeight || 1123);
+      }
     };
     updateScale();
+    const raf = requestAnimationFrame(updateScale);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateScale);
+      if (previewContainerRef.current) observer.observe(previewContainerRef.current);
+      if (pdfRef.current) observer.observe(pdfRef.current);
+    }
     window.addEventListener('resize', updateScale);
-    return () => window.removeEventListener('resize', updateScale);
-  }, []);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
+      window.removeEventListener('resize', updateScale);
+    };
+  }, [loading, agreement]);
 
   const [clientSig, setClientSig] = useState<string | null>(null);
 
@@ -153,12 +172,25 @@ export function DocumentView() {
   const currentFont = typographyFonts.find(f => f.id === agreement.invoiceTypography) || typographyFonts[0];
 
   return (
-    <div ref={previewContainerRef} className="min-h-screen py-12 px-4 sm:px-6 lg:px-8 font-body text-black flex sm:justify-center overflow-x-hidden" style={{ backgroundColor: currentTheme.bg }}>
-      <div style={{ transform: `scale(${previewScale})`, transformOrigin: "top center", width: "794px", display: "flex", flexDirection: "column", marginBottom: `-${(1 - previewScale) * (pdfRef.current?.offsetHeight || 1123)}px` }}>
+    <div ref={previewContainerRef} className="min-h-screen py-4 sm:py-12 px-2.5 sm:px-6 lg:px-8 font-body text-black flex justify-center overflow-x-hidden" style={{ backgroundColor: currentTheme.bg }}>
+      <div
+        style={
+          previewScale < 1
+            ? {
+                width: `${Math.round(794 * previewScale)}px`,
+                height: `${Math.round(sheetHeight * previewScale)}px`,
+                flexShrink: 0,
+              }
+            : { display: "flex", flexDirection: "column" }
+        }
+      >
       <div 
         ref={pdfRef}
         className="w-[210mm] shrink-0 bg-white border border-neutral-300 shadow-xl relative"
         style={{ 
+          ...(previewScale < 1
+            ? { transform: `scale(${previewScale})`, transformOrigin: "top left" }
+            : {}),
           backgroundColor: currentTheme.bg,
           minHeight: '297mm',
           padding: '20mm',

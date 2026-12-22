@@ -376,11 +376,12 @@ export function AgreementView() {
   return (
     <>
       <style>{`
-        .pdf-clone .pdf-flex-row, .pdf-flex-row, .signatures-row { display: flex !important; flex-direction: row !important; }
+        .pdf-clone .pdf-flex-row, .pdf-flex-row, .pdf-clone .signatures-row { display: flex !important; flex-direction: row !important; }
         .pdf-clone .pdf-items-end { align-items: flex-end !important; }
         .pdf-clone .pdf-w-half, .pdf-w-half { width: 50% !important; flex: 1 1 50% !important; }
         .pdf-clone .pdf-pr-4 { padding-right: 1rem !important; }
         .pdf-clone .pdf-pl-4 { padding-left: 1rem !important; }
+        .agreement-prose { overflow-wrap: anywhere; word-break: break-word; }
         .agreement-prose h1, .agreement-prose h2, .agreement-prose h3 {
           page-break-after: avoid !important;
           break-after: avoid !important;
@@ -410,11 +411,11 @@ export function AgreementView() {
         .signatures-block { page-break-inside: avoid !important; break-inside: avoid !important; }
       `}</style>
       <div 
-        className="min-h-screen py-10 px-4 sm:px-6 lg:px-8 font-body text-black flex flex-col items-center overflow-x-hidden bg-[#F4F4F5]"
+        className="min-h-screen py-4 sm:py-10 px-2.5 sm:px-6 lg:px-8 font-body text-black flex flex-col items-center overflow-x-hidden bg-[#F4F4F5]"
       >
         <div
           ref={pdfRef}
-          className="w-full max-w-[800px] bg-white border border-[#d4d4d8] shadow-2xl relative shrink-0 p-8 sm:p-12 md:p-14"
+          className="w-full max-w-[800px] bg-white border border-[#d4d4d8] shadow-2xl relative shrink-0 p-4 sm:p-12 md:p-14"
           style={
             {
               backgroundColor: "#ffffff",
@@ -427,10 +428,10 @@ export function AgreementView() {
         >
           <div style={{ fontFamily: "var(--font-body-family)" }}>
             {/* Header Block */}
-            <div className="flex flex-row justify-between items-start pb-6 border-b-2 border-neutral-900 mb-6 gap-6 header-block">
-              <div>
+            <div className="flex flex-row flex-wrap sm:flex-nowrap justify-between items-start pb-5 sm:pb-6 border-b-2 border-neutral-900 mb-5 sm:mb-6 gap-3 sm:gap-6 header-block">
+              <div className="min-w-0">
                 {agreement.logoImage ? (
-                  <div style={{ maxWidth: "220px", display: "flex", justifyContent: "flex-start" }}>
+                  <div className="max-w-[150px] sm:max-w-[220px] flex justify-start">
                     <img
                       src={agreement.logoImage}
                       alt="Brand Logo"
@@ -491,7 +492,7 @@ export function AgreementView() {
             </div>
 
             {/* Executive Agreement Metadata Grid */}
-            <div className="border border-neutral-300 bg-neutral-50/70 p-5 mb-8 metadata-card">
+            <div className="border border-neutral-300 bg-neutral-50/70 p-3.5 sm:p-5 mb-8 metadata-card">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3.5 font-body">
                 <div>
                   <span className="text-[10px] font-headline font-black uppercase tracking-wider text-neutral-500 block mb-0.5">
@@ -509,11 +510,11 @@ export function AgreementView() {
                     {agreement.providerSignatureLabel || "Marian Coaching, LLC"}
                   </span>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className="text-[10px] font-headline font-black uppercase tracking-wider text-neutral-500 block mb-0.5">
                     CLIENT CONTACT EMAIL
                   </span>
-                  <span className="text-sm font-medium text-neutral-800 block">
+                  <span className="text-sm font-medium text-neutral-800 block break-all sm:break-words">
                     {agreement.clientEmail || "—"}
                   </span>
                 </div>
@@ -641,19 +642,19 @@ export function AgreementView() {
           {!accepted ? (
             <button
               onClick={handleAgree}
-              className="px-10 py-4 bg-primary-container text-white border-2 border-black neu-shadow font-headline font-black uppercase tracking-wider text-sm transition-all hover:translate-y-0.5 hover:shadow-none"
+              className="px-6 sm:px-10 py-3.5 sm:py-4 max-w-full bg-primary-container text-white border-2 border-black neu-shadow font-headline font-black uppercase tracking-wider text-xs sm:text-sm transition-all hover:translate-y-0.5 hover:shadow-none"
             >
               I Agree & Accept Agreement
             </button>
           ) : (
             <div className="flex flex-col items-center gap-4">
-              <div className="flex items-center gap-2 text-emerald-700 bg-emerald-50 px-4 py-2 border-2 border-emerald-600 font-headline font-bold uppercase text-xs">
-                <Check size={16} /> Agreement has been successfully accepted & signed
+              <div className="flex items-center gap-2 text-emerald-700 bg-emerald-50 px-4 py-2 border-2 border-emerald-600 font-headline font-bold uppercase text-xs text-center">
+                <Check size={16} className="shrink-0" /> Agreement has been successfully accepted & signed
               </div>
               <button
                 onClick={handleDownloadPDF}
                 disabled={downloading}
-                className="px-8 py-3.5 bg-neutral-950 text-white border-2 border-black neu-shadow font-headline font-black uppercase tracking-wider text-xs transition-all hover:translate-y-0.5 hover:shadow-none disabled:opacity-50 flex items-center gap-2"
+                className="px-6 sm:px-8 py-3.5 max-w-full bg-neutral-950 text-white border-2 border-black neu-shadow font-headline font-black uppercase tracking-wider text-xs transition-all hover:translate-y-0.5 hover:shadow-none disabled:opacity-50 flex items-center gap-2"
               >
                 <Download size={16} />{" "}
                 {downloading ? "Generating PDF..." : "Download Signed PDF Copy"}
