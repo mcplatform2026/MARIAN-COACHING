@@ -8,8 +8,37 @@ import {
   syncInvoicesCacheSafe,
 } from '../utils/firestoreSize';
 
-const EXCLUDED_PREF_KEYS = new Set([
-  'pastInvoices',
+const ALLOWED_PREF_KEYS = new Set([
+  'brandName',
+  'brandColor',
+  'dashboardCurrency',
+  'app_currency',
+  'myEmbedUrl',
+  'invoiceLogoData',
+  'invoiceTermsData',
+  'invoiceThemeData',
+  'invoiceTypographyData',
+  'invoiceItemsData',
+  'invoiceLogoLocked',
+  'invoiceTermsLocked',
+  'invoiceThemeLocked',
+  'invoiceTypographyLocked',
+  'invoiceItemsLocked',
+  'clientsFormSchema',
+  'clientsTableColumns',
+  'clientsTableLocked',
+  'agreementLogo',
+  'agreementTheme',
+  'agreementTypography',
+  'agreementThemeLocked',
+  'agreementContentLocked',
+  'defaultAgreementContent',
+  'agreementSignaturesLocked',
+  'agreementProviderSig',
+  'defaultProviderName',
+]);
+
+const LEGACY_PRUNE_KEYS = new Set([
   'deletedInvoiceIds',
   'viewInvoiceId',
   'viewAgreementId',
@@ -18,10 +47,14 @@ const EXCLUDED_PREF_KEYS = new Set([
   'defaultProviderSig',
 ]);
 
-const isExcludedPrefKey = (key: string): boolean => {
-  if (!key) return true;
-  if (key.startsWith('firebase:')) return true;
-  if (EXCLUDED_PREF_KEYS.has(key)) return true;
+const isAllowedPrefKey = (key: string): boolean => {
+  return Boolean(key) && ALLOWED_PREF_KEYS.has(key);
+};
+
+const shouldPruneLegacyPrefKey = (key: string): boolean => {
+  if (!key || ALLOWED_PREF_KEYS.has(key) || key === 'pastInvoices') return false;
+  if (key.startsWith('firestore_') || key.startsWith('firebase:') || key.startsWith('firebase_')) return true;
+  if (LEGACY_PRUNE_KEYS.has(key)) return true;
   if (/^agreement_.*_status$/.test(key)) return true;
   if (key.startsWith('temp_') || key.startsWith('cache_') || key.startsWith('calendar_last_auto_sync_')) return true;
   return false;
@@ -111,8 +144,10 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
               continue;
             }
 
-            if (isExcludedPrefKey(key)) {
-              pruneUpdates[key] = deleteField();
+            if (!isAllowedPrefKey(key)) {
+              if (shouldPruneLegacyPrefKey(key)) {
+                pruneUpdates[key] = deleteField();
+              }
               continue;
             }
 
@@ -179,8 +214,8 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
           const localData: Record<string, string> = {};
           for (let i = 0; i < localStorage.length; i++) {
             const key = localStorage.key(i);
-            if (key && !isExcludedPrefKey(key)) {
-              const val = localStorage.getItem(key) || '';
+            if (key && isAllowedPrefKey(key)) {
+              const val = Storage.prototype.getItem.call(localStorage, key) || '';
               const candidate = { ...localData, [key]: val };
               if (estimateFirestoreDocBytes(candidate) <= MAX_FIRESTORE_DOC_BYTES) {
                 localData[key] = val;
@@ -216,10 +251,10 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
         let changed = false;
 
         for (const key in cloudData) {
-          if (isExcludedPrefKey(key)) continue;
+          if (!isAllowedPrefKey(key)) continue;
           nextCloudPrefs[key] = cloudData[key];
 
-          if (cloudData[key] !== undefined && localStorage.getItem(key) !== cloudData[key]) {
+          if (cloudData[key] !== undefined && Storage.prototype.getItem.call(localStorage, key) !== cloudData[key]) {
             try {
               Storage.prototype.setItem.call(localStorage, key, cloudData[key]);
               changed = true;
@@ -288,7 +323,7 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
         console.warn(`localStorage setItem quota warning for "${key}":`, storageErr);
       }
 
-      if (typeof key === 'string' && !isExcludedPrefKey(key)) {
+      if (typeof key === 'string' && isAllowedPrefKey(key)) {
         if (currentCloudPrefsRef.current[key] === value) {
           return;
         }
@@ -310,7 +345,7 @@ export function CloudStorageSync({ children }: { children: React.ReactNode }) {
       try {
         originalRemoveItem.apply(this, arguments as any);
       } catch {}
-      if (typeof key === 'string' && !isExcludedPrefKey(key)) {
+      if (typeof key === 'string' && isAllowedPrefKey(key)) {
         if (!(key in currentCloudPrefsRef.current) && !pendingWrites.has(key)) {
           return;
         }
